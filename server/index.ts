@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { execFile } from 'node:child_process'
 import { WebSocketServer, WebSocket } from 'ws'
 import chokidar, { type FSWatcher } from 'chokidar'
-import type { ClientMsg, ServerMsg, Sidecar, TreeNode } from '../shared/types'
+import type { ClientMsg, ServerMsg, Settings, Sidecar, TreeNode } from '../shared/types'
 import { ChatManager, chatImage, folderSetup, keepChatImage } from './agent'
 import { DocToolServer } from './doctools'
 import { isAgent } from '../shared/agents'
@@ -786,6 +786,39 @@ app.post(
     if (fs.existsSync(dir)) throw new Error(`“${name}” already exists here`)
     await fsp.mkdir(dir)
     res.json({ path: dir })
+  }),
+)
+
+const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json')
+function loadSettings(): Settings {
+  try {
+    return JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'))
+  } catch (e: any) {
+    if (e.code === 'ENOENT') return {}
+    // Not to be taken for “nothing set”: the next change would write over it.
+    throw new Error(`Your settings could not be read (${SETTINGS_FILE}).`)
+  }
+}
+
+app.get(
+  '/api/settings',
+  wrap(async (_req, res) => void res.json(loadSettings())),
+)
+
+app.post(
+  '/api/settings',
+  wrap(async (req, res) => {
+    const { keys, asks, docAsks } = req.body as Settings
+    const isText = (v: unknown) => typeof v === 'string'
+    const maybeText = (v: unknown) => v === undefined || isText(v)
+    if (keys !== undefined && !(keys && typeof keys === 'object' && !Array.isArray(keys) && Object.values(keys).every(isText))) throw new Error('Those are not shortcuts')
+    for (const list of [asks, docAsks])
+      if (list !== undefined && !(Array.isArray(list) && list.every((a) => a && isText(a.id) && isText(a.name) && maybeText(a.more)))) throw new Error('Those are not prompts')
+    const next: Settings = { ...loadSettings(), ...(keys && { keys }), ...(asks && { asks }), ...(docAsks && { docAsks }) }
+    fs.mkdirSync(DATA_DIR, { recursive: true })
+    fs.writeFileSync(SETTINGS_FILE + '.new', JSON.stringify(next, null, 2))
+    fs.renameSync(SETTINGS_FILE + '.new', SETTINGS_FILE)
+    res.json({ ok: true })
   }),
 )
 

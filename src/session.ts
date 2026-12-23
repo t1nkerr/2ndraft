@@ -1,4 +1,5 @@
 import { keepImage } from './images'
+import { promptText } from './settings'
 import { isAgent, type AgentId } from '../shared/agents'
 import { useSyncExternalStore } from 'react'
 import type { Editor } from '@tiptap/core'
@@ -6,6 +7,7 @@ import { EditorState, TextSelection } from '@tiptap/pm/state'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import { diff3Merge } from 'node-diff3'
 import type {
+  QuickAsk,
   Author,
   ChatMessage,
   ClientMsg,
@@ -863,6 +865,11 @@ export class Session extends Store {
     if (!c) return
     if (c.running || !c.info || !c.id || !this.online) this.patchChat(c.key, { queue: [...c.queue, a] })
     else this.post(c, a)
+  }
+
+  /** Send a quick prompt about the whole document in view, as if it had been typed. What is selected does not come along. */
+  askWhole(q: QuickAsk, key = this.chatKey) {
+    this.ask({ text: promptText(q), path: this.doc?.path ?? null, kind: 'chat' }, key)
   }
 
   private post(c: ChatTab, a: Ask) {

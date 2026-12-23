@@ -1,8 +1,10 @@
-import { isMac, keys, mod } from './keys'
+import { isMac, mod } from './keys'
+import { isUsual, keysFor, onPromptKeys, withKeys } from './shortcuts'
+import { loadSettings, useSettings } from './settings'
 import type { AgentId } from '../shared/agents'
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { getHTMLFromFragment } from '@tiptap/core'
-import { PanelLeft, PanelRight, Ellipsis, Copy, FileDown, Moon, Sun, Type, CloudOff, Keyboard } from 'lucide-react'
+import { PanelLeft, PanelRight, Ellipsis, Copy, FileDown, Moon, Sun, CloudOff, Keyboard, Settings as SettingsIcon } from 'lucide-react'
 import type { EditMode } from '../shared/types'
 import { Session, useSession } from './session'
 import * as docApi from './editor/doc'
@@ -11,10 +13,11 @@ import { ChatPanel } from './components/Chat'
 import { DocTabs } from './components/DocTabs'
 import { Menu } from './components/Menu'
 import { QuickOpen } from './components/QuickOpen'
-import { Shortcuts } from './components/Shortcuts'
+import { SettingsWindow, type SettingsAt } from './components/Settings'
 import { Sidebar, type WorkspaceState } from './components/Sidebar'
 import { FolderPicker } from './components/FolderPicker'
 import { api } from './api'
+import { FONTS, fontOf } from './fonts'
 
 const session = new Session()
 ;(window as any).__2ndraft = { session, doc: docApi }
@@ -68,6 +71,7 @@ function Edge({ side, width, usual, min, max, onWidth }: { side: 'left' | 'right
 }
 
 export default function App() {
+  const settings = useSettings()
   const docs = useSession(session, (s) => s.docs)
   const awake = useSession(session, (s) => s.awake)
   const doc = useSession(session, (s) => s.doc)
@@ -78,14 +82,18 @@ export default function App() {
   wsRef.current = ws
   const [picking, setPicking] = useState(false)
   const [finding, setFinding] = useState(false)
-  const [shortcuts, setShortcuts] = useState(false)
-  const closeShortcuts = useCallback(() => setShortcuts(false), [])
+  const [setting, setSetting] = useState<SettingsAt | null>(null)
+  const closeSettings = useCallback(() => {
+    setSetting(null)
+    // Back to the ask box, when that is where it was opened from.
+    requestAnimationFrame(() => document.querySelector<HTMLElement>('.editor-pane:not(.behind) .ask-row input')?.focus())
+  }, [])
   const [sidebarOpen, setSidebarOpen] = useStored('sidebar', true)
   const [chatOpen, setChatOpen] = useStored('chat', true)
   const [sideWidth, setSideWidth] = useStored('sideWidth', 236)
   const [chatWidth, setChatWidth] = useStored('chatWidth', 420)
   const [theme, setTheme] = useStored<'light' | 'dark'>('theme', matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
-  const [font, setFont] = useStored<'serif' | 'sans'>('font', 'serif')
+  const [font, setFont] = useStored('typeface', FONTS[0].id)
   const [userMode, setUserMode] = useStored<EditMode>('userMode', 'direct')
   const [models, setModels] = useStored<Partial<Record<AgentId, string>>>('models', {})
   const [efforts, setEfforts] = useStored<Partial<Record<AgentId, string>>>('efforts', {})
@@ -105,7 +113,9 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
-    document.documentElement.dataset.font = font
+    const { family, size } = fontOf(font)
+    document.documentElement.style.setProperty('--doc-font', family)
+    document.documentElement.style.setProperty('--doc-size', `${size}px`)
   }, [theme, font])
 
   const folder = ws?.workspaceName
@@ -156,7 +166,11 @@ export default function App() {
     api<WorkspaceState>('/api/state')
       .then(enter)
       .catch((e) => notify(e.message))
-    const onFocus = () => void refresh().catch(() => {})
+    loadSettings().catch((e) => notify(e.message))
+    const onFocus = () => {
+      void refresh().catch(() => {})
+      void loadSettings().catch(() => {})
+    }
     window.addEventListener('focus', onFocus)
     return () => window.removeEventListener('focus', onFocus)
   }, [enter, notify, refresh])
@@ -171,10 +185,12 @@ export default function App() {
       way = 0
       // AltGr, which types letters on many keyboards, reads as Ctrl+Alt on Windows.
       if (e.shiftKey || !e.ctrlKey || !(isMac ? e.metaKey : e.altKey) || e.getModifierState('AltGraph') || !session.doc) return
+      // Pressed by the user, only while these are still the keys for it.
+      const on = (id: string) => !e.isTrusted || isUsual(id)
       if (e.code === 'KeyN') way = 1
       else if (e.code === 'KeyP') way = -1
-      else if (first && e.code === 'KeyU') session.doc.review(first > 0 ? 'next' : 'prev')
-      else if (first && e.code === 'KeyC') session.doc.onComment(first)
+      else if (first && e.code === 'KeyU' && on(first > 0 ? 'next-suggestion' : 'prev-suggestion')) session.doc.review(first > 0 ? 'next' : 'prev')
+      else if (first && e.code === 'KeyC' && on(first > 0 ? 'next-comment' : 'prev-comment')) session.doc.onComment(first)
       else return
       e.preventDefault()
       e.stopPropagation()
@@ -203,7 +219,7 @@ export default function App() {
       if (mod(e) && !e.altKey) {
         if (e.key === 'l' || e.key === 'j') focusChat()
         else if (e.key === 'o') setFinding(true)
-        else if (e.key === '/') setShortcuts((on) => !on)
+        else if (e.key === '/') setSetting((on) => (on ? null : 'shortcuts'))
         else if (e.key === 's') notify('Every change is saved as you type.')
         else done = false
       } else if (isMac ? e.ctrlKey : e.altKey && !e.ctrlKey && !e.metaKey) {
@@ -222,6 +238,15 @@ export default function App() {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [focusChat, notify])
+
+  useEffect(() => {
+    onPromptKeys('docAsks', (q) => {
+      if (!session.doc) return notify('Open a document first.')
+      session.askWhole(q)
+      useChat()
+    })
+    return () => onPromptKeys('docAsks', () => {})
+  }, [notify, useChat])
 
   // A file dropped where nothing takes it must not replace the page.
   useEffect(() => {
@@ -257,6 +282,7 @@ export default function App() {
     },
     [refresh],
   )
+  const openSettings = useCallback(() => setSetting('prompts'), [])
   const chooseFolder = useCallback(() => setPicking(true), [])
   const onSwitch = useCallback((path: string) => void switchFolder(path).catch((e) => notify(e.message)), [switchFolder, notify])
 
@@ -311,13 +337,18 @@ export default function App() {
               <button
                 onClick={() => {
                   close()
-                  setShortcuts(true)
+                  setSetting('prompts')
                 }}
               >
-                <Keyboard size={14} /> Keyboard shortcuts <kbd>{keys('⌘/')}</kbd>
+                <SettingsIcon size={14} /> Settings
               </button>
-              <button onClick={() => setFont(font === 'serif' ? 'sans' : 'serif')}>
-                <Type size={14} /> {font === 'serif' ? 'Use sans-serif text' : 'Use serif text'}
+              <button
+                onClick={() => {
+                  close()
+                  setSetting('shortcuts')
+                }}
+              >
+                <Keyboard size={14} /> Keyboard shortcuts <kbd>{keysFor('shortcuts')}</kbd>
               </button>
               <button onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>
                 {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />} {theme === 'dark' ? 'Light appearance' : 'Dark appearance'}
@@ -327,7 +358,7 @@ export default function App() {
         }}
       </Menu>
     )
-  }, [font, theme, notify, setFont, setTheme])
+  }, [theme, notify, setTheme, settings])
 
   const sideToggle = (
     <button className="icon-btn" aria-label="Toggle workspace" aria-pressed={sidebarOpen} onClick={() => setSidebarOpen(!sidebarOpen)}>
@@ -346,7 +377,7 @@ export default function App() {
     <div className={`app ${alone ? 'alone' : ''}`} style={{ gridTemplateColumns: columns } as CSSProperties}>
       {sidebarOpen && (
         <div className="col">
-          <Sidebar ws={ws} review={review} current={doc?.path ?? null} onOpen={openDoc} onRename={renameDoc} onDelete={deleteDoc} refresh={refresh} onError={notify} onChooseFolder={chooseFolder} onSwitch={onSwitch} />
+          <Sidebar ws={ws} review={review} current={doc?.path ?? null} onOpen={openDoc} onRename={renameDoc} onDelete={deleteDoc} refresh={refresh} onError={notify} onChooseFolder={chooseFolder} onSettings={openSettings} onSwitch={onSwitch} />
           <Edge side="left" width={sideWidth} usual={236} min={180} max={() => 420} onWidth={setSideWidth} />
         </div>
       )}
@@ -356,14 +387,14 @@ export default function App() {
           <header className="topbar">
             {sideToggle}
             <DocTabs session={session} />
-            <button className="icon-btn" title={`Chat (${keys('⌘J')})`} aria-label="Toggle chat" aria-pressed={chatOpen} onClick={() => setChatOpen(!chatOpen)}>
+            <button className="icon-btn" title={withKeys('Chat', 'chat')} aria-label="Toggle chat" aria-pressed={chatOpen} onClick={() => setChatOpen(!chatOpen)}>
               <PanelRight size={17} />
             </button>
           </header>
           <div className="panes">
             {/* In the order they were first shown, not that of the tabs: moving an editor in the page loses its scroll position. */}
             {[...awake].map((d) => (
-              <EditorPane key={d.path} session={session} doc={d} active={d === doc} userMode={userMode} setUserMode={setUserMode} onUseChat={useChat} onError={notify} menu={docMenu} />
+              <EditorPane key={d.path} session={session} doc={d} active={d === doc} userMode={userMode} setUserMode={setUserMode} font={font} setFont={setFont} onSettings={setSetting} onUseChat={useChat} onError={notify} menu={docMenu} />
             ))}
           </div>
         </main>
@@ -378,6 +409,7 @@ export default function App() {
             lead={alone ? sideToggle : null}
             onError={notify}
             onFind={() => setFinding(true)}
+            onSettings={setSetting}
             tail={
               alone ? (
                 <button className="icon-btn" title={theme === 'dark' ? 'Light appearance' : 'Dark appearance'} aria-label="Switch appearance" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>
@@ -396,7 +428,7 @@ export default function App() {
         </div>
       )}
 
-      {shortcuts && <Shortcuts onClose={closeShortcuts} />}
+      {setting && <SettingsWindow at={setting} onClose={closeSettings} />}
       {finding && <QuickOpen session={session} onClose={() => setFinding(false)} onOpen={openDoc} />}
       {picking && <FolderPicker onClose={() => setPicking(false)} onPick={switchFolder} />}
       {!online && ws && (

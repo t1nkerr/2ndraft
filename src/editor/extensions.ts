@@ -285,7 +285,7 @@ function docImage() {
   })
 }
 
-export function buildExtensions(placeholder: string) {
+export function buildExtensions(placeholder: () => string) {
   return [
     StarterKit.configure({
       document: false,

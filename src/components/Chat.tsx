@@ -1,4 +1,6 @@
-import { keys } from '../keys'
+import type { SettingsAt } from './Settings'
+import { prompts, useSettings } from '../settings'
+import { keysFor, keysForPrompt } from '../shortcuts'
 import { AgentIcon } from './AgentIcon'
 import { Logo } from './Logo'
 import { agentName, type AgentId } from '../../shared/agents'
@@ -6,6 +8,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import {
+  Zap,
   ArrowUp,
   Square,
   TextSelect,
@@ -26,7 +29,7 @@ import {
   Clock,
   AtSign,
 } from 'lucide-react'
-import { effortFor, modelFor, type AgentModels, type ChatMessage, type ChatPart, type SessionMeta } from '../../shared/types'
+import { type QuickAsk, effortFor, modelFor, type AgentModels, type ChatMessage, type ChatPart, type SessionMeta } from '../../shared/types'
 import { chatTitle, useSession, type ChatTab, type Doc, type Session } from '../session'
 import { imagesIn, imageUrl, pastedImages } from '../images'
 import { resolveInFolder, selectionContext } from './EditorPane'
@@ -262,12 +265,6 @@ function SessionPicker({
   )
 }
 
-const STARTERS = [
-  { label: 'Give feedback', ask: 'Give me honest feedback on this draft' },
-  { label: 'Tighten', ask: 'Tighten this up without changing my voice' },
-  { label: 'Stronger opening', ask: 'Suggest a stronger opening' },
-]
-
 const effortName = (id: string) => (id === 'xhigh' ? 'Extra high' : id[0].toUpperCase() + id.slice(1))
 
 interface PanelProps {
@@ -280,6 +277,7 @@ interface PanelProps {
   onError: (message: string) => void
   /** Look for a document. */
   onFind: () => void
+  onSettings: (at: SettingsAt) => void
   /** The model chosen for each agent. */
   models: Partial<Record<AgentId, string>>
   setModels: (m: Partial<Record<AgentId, string>>) => void
@@ -419,7 +417,7 @@ function useSelection(doc: Doc | null): { text: string; block: string } {
   return sel
 }
 
-function Chat({ session, chat, ws, onError, onFind, onHistory, models, setModels, efforts, setEfforts, setAgent, focusRev }: PanelProps & { chat: ChatTab; onHistory: () => void }) {
+function Chat({ session, chat, ws, onError, onFind, onSettings, onHistory, models, setModels, efforts, setEfforts, setAgent, focusRev }: PanelProps & { chat: ChatTab; onHistory: () => void }) {
   const doc = useSession(session, (s) => s.doc)
   const others = useSession(session, (s) => s.docs).length - 1
   const sel = useSelection(doc)
@@ -479,6 +477,23 @@ function Chat({ session, chat, ws, onError, onFind, onHistory, models, setModels
     setMention(m ? { from: caret - m[1].length - 1, q: m[1] } : null)
   }
   const naming = mention && found.length > 0
+
+  // The prompts for the whole document: behind the lightning bolt, or found by name after a “/”.
+  useSettings()
+  const [prompting, setPrompting] = useState<'menu' | 'slash' | null>(null)
+  const [atPrompt, setAtPrompt] = useState(0)
+  const slash = prompting === 'slash' ? text.slice(1).toLowerCase() : ''
+  const offer: (QuickAsk | 'edit')[] = prompts('docAsks').filter((q) => q.name.toLowerCase().includes(slash))
+  if (!slash) offer.push('edit')
+  const choosing = !!prompting && !!doc && !noAgent && offer.length > 0
+  const pickPrompt = (q: QuickAsk | 'edit') => {
+    setPrompting(null)
+    // The “/” and what follows only looked for it. Anything else that was typed stays.
+    if (prompting === 'slash') setText('')
+    if (q === 'edit') return onSettings('docPrompts')
+    session.askWhole(q, chat.key)
+    stick.current = true
+  }
   const insert = (path: string) => {
     const el = inputRef.current
     if (!mention || !el) return
@@ -499,6 +514,7 @@ function Chat({ session, chat, ws, onError, onFind, onHistory, models, setModels
     session.ask({ text: t, images: images.length ? images : undefined, path: doc?.path ?? null, kind: 'chat', selection: doc && (selected || sel.block) ? { text: selected, block: sel.block } : undefined }, chat.key)
     session.patchChat(chat.key, { text: '', images: [] })
     setMention(null)
+    setPrompting(null)
     stick.current = true
   }
 
@@ -523,7 +539,7 @@ function Chat({ session, chat, ws, onError, onFind, onHistory, models, setModels
         const ends = (p: string) => p === said || p.endsWith('/' + said)
         const known = session.docs.map((d) => d.path).filter(ends)
         const all = known.length ? known : (await api<{ results: { path: string }[] }>(`/api/find?q=${encodeURIComponent(said)}`).catch(() => ({ results: [] }))).results.map((r) => r.path).filter(ends)
-        if (all.length !== 1) return onError(all.length ? `There are ${all.length} documents named “${said}”. Use ${keys('⌘O')} to pick one.` : `“${said}” is not in this folder.`)
+        if (all.length !== 1) return onError(all.length ? `There are ${all.length} documents named “${said}”. Use ${keysFor('open') || 'Find document'} to pick one.` : `“${said}” is not in this folder.`)
         path = all[0]
       }
       if (/\.(md|markdown|mdx)$/i.test(path)) session.openDoc(path)
@@ -569,9 +585,17 @@ function Chat({ session, chat, ws, onError, onFind, onHistory, models, setModels
             )}
             {doc && !noAgent && (
               <div className="starters">
-                {STARTERS.map((s) => (
-                  <button key={s.label} title={s.ask} onClick={() => send(s.ask)}>
-                    {s.label}
+                {prompts('docAsks').map((q) => (
+                  <button
+                    key={q.id}
+                    title={[keysForPrompt('docAsks', q), 'Right-click to edit'].filter(Boolean).join(' · ')}
+                    onClick={() => session.askWhole(q, chat.key)}
+                    onContextMenu={(e) => {
+                      e.preventDefault()
+                      onSettings({ prompt: q.id })
+                    }}
+                  >
+                    {q.name}
                   </button>
                 ))}
               </div>
@@ -579,7 +603,7 @@ function Chat({ session, chat, ws, onError, onFind, onHistory, models, setModels
             <div className="chat-ways">
               {!doc && (
                 <button className="link-btn" onClick={onFind}>
-                  <Search size={13} /> Find document <kbd>{keys('⌘O')}</kbd>
+                  <Search size={13} /> Find document <kbd>{keysFor('open')}</kbd>
                 </button>
               )}
               <button className="link-btn" onClick={onHistory}>
@@ -609,6 +633,16 @@ function Chat({ session, chat, ws, onError, onFind, onHistory, models, setModels
           {naming && (
             <div className="mention-pop" aria-label="Documents">
               <DocList paths={found} at={at} onPick={insert} onHover={setAt} />
+            </div>
+          )}
+          {choosing && (
+            <div className={`prompt-pop from-${prompting}`} role="listbox" aria-label="Quick prompts" onMouseDown={(e) => e.preventDefault()}>
+              {offer.map((q, i) => (
+                <button key={q === 'edit' ? q : q.id} role="option" aria-selected={i === atPrompt} className={`${i === atPrompt ? 'at' : ''} ${q === 'edit' ? 'edit' : ''}`} onMouseMove={() => setAtPrompt(i)} onClick={() => pickPrompt(q)}>
+                  {q === 'edit' ? 'Customize prompts…' : q.name}
+                  {q !== 'edit' && <kbd>{keysForPrompt('docAsks', q)}</kbd>}
+                </button>
+              ))}
             </div>
           )}
           {doc && (
@@ -651,12 +685,16 @@ function Chat({ session, chat, ws, onError, onFind, onHistory, models, setModels
             rows={1}
             value={text}
             aria-label={`Message ${agent}`}
-            placeholder={running ? `Add something for ${agent} to do next…` : selected ? `Ask ${agent} about the selection…` : doc ? `Ask ${agent}, or tell it what to change…` : `Ask ${agent}…`}
             onChange={(e) => {
               setText(e.target.value)
               readMention(e.target.value, e.target.selectionStart)
+              setPrompting(/^\/[^\n]*$/.test(e.target.value) ? 'slash' : null)
+              setAtPrompt(0)
             }}
-            onBlur={() => setMention(null)}
+            onBlur={() => {
+              setMention(null)
+              setPrompting(null)
+            }}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing) return
               if (naming) {
@@ -664,6 +702,13 @@ function Chat({ session, chat, ws, onError, onFind, onHistory, models, setModels
                 if (move) setAt((at + move + found.length) % found.length)
                 else if (e.key === 'Enter' || e.key === 'Tab') insert(found[at])
                 else if (e.key === 'Escape') setMention(null)
+                if (move || ['Enter', 'Tab', 'Escape'].includes(e.key)) return e.preventDefault()
+              }
+              if (choosing) {
+                const move = { ArrowDown: 1, ArrowUp: -1 }[e.key]
+                if (move) setAtPrompt((atPrompt + move + offer.length) % offer.length)
+                else if (e.key === 'Enter' || e.key === 'Tab') pickPrompt(offer[Math.min(atPrompt, offer.length - 1)])
+                else if (e.key === 'Escape') setPrompting(null)
                 if (move || ['Enter', 'Tab', 'Escape'].includes(e.key)) return e.preventDefault()
               }
               if (e.key === 'Enter' && !e.shiftKey) {
@@ -715,6 +760,24 @@ function Chat({ session, chat, ws, onError, onFind, onHistory, models, setModels
               </Picker>
             )}
             <span className="spacer" />
+            {doc && !noAgent && (
+              <button
+                className="icon-btn"
+                title="Quick prompts (/)"
+                aria-label="Quick prompts"
+                aria-haspopup="listbox"
+                aria-expanded={choosing}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  inputRef.current?.focus()
+                  setMention(null)
+                  setAtPrompt(0)
+                  setPrompting(choosing ? null : 'menu')
+                }}
+              >
+                <Zap size={15} />
+              </button>
+            )}
             <button
               className="icon-btn"
               title="Name a document (@)"

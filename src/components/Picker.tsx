@@ -1,12 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, ChevronDown } from 'lucide-react'
+import { ChevronDown } from 'lucide-react'
 
 export interface Choice {
   id: string
   name: string
   note?: string
   icon?: ReactNode
+  /** Show the name in this font. */
+  font?: string
   disabled?: boolean
 }
 
@@ -74,7 +76,7 @@ export function Picker({ value, choices, onPick, label, title, className = '', c
 
   return (
     <>
-      <button ref={button} type="button" className={`pill-select ${className}`} title={title} aria-label={label} aria-haspopup="listbox" aria-expanded={open} onMouseDown={(e) => e.preventDefault()} onClick={show}>
+      <button ref={button} type="button" className={`pill-select ${className}`} title={open ? undefined : title} aria-label={label} aria-haspopup="listbox" aria-expanded={open} onMouseDown={(e) => e.preventDefault()} onClick={show}>
         {children}
         <ChevronDown size={11} className="pill-chev" />
       </button>
@@ -84,11 +86,10 @@ export function Picker({ value, choices, onPick, label, title, className = '', c
             {choices.map((c, i) => (
               <button key={c.id} role="option" aria-selected={c.id === value} disabled={c.disabled} className={i === at ? 'at' : ''} onMouseMove={() => setAt(i)} onClick={() => pick(c)}>
                 {c.icon}
-                <span className="picker-name">
+                <span className="picker-name" style={{ fontFamily: c.font }}>
                   {c.name}
                   {c.note && <small>{c.note}</small>}
                 </span>
-                <span className="picker-check">{c.id === value && <Check size={14} />}</span>
               </button>
             ))}
           </div>,

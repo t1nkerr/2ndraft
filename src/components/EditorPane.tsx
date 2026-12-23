@@ -1,4 +1,7 @@
 import { keys } from '../keys'
+import type { SettingsAt } from './Settings'
+import { keysFor, keysForPrompt, onPromptKeys, withKeys } from '../shortcuts'
+import { promptText, quickAsks, useSettings } from '../settings'
 import { agentName, isAgent } from '../../shared/agents'
 import { MENTION, useDoc, useSession, type Doc, type Session } from '../session'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -16,7 +19,6 @@ import {
   SquareCode,
   Link2,
   Table as TableIcon,
-  Minus,
   Superscript,
   MessageSquarePlus,
   PenLine,
@@ -27,6 +29,7 @@ import {
   X,
   ExternalLink,
   Pencil,
+  Plus,
   Unlink,
   ChevronDown,
   ChevronUp,
@@ -44,6 +47,7 @@ import { FindBar } from './FindBar'
 import { Margin, Resolved, type MarginItem } from './Margin'
 import { Menu } from './Menu'
 import { Picker } from './Picker'
+import { FONTS, fontOf } from '../fonts'
 
 const TRACK = ['insertion', 'deletion', 'modification']
 
@@ -92,13 +96,6 @@ export function countWords(text: string): number {
   return cjk + words
 }
 
-const QUICK_ASKS = [
-  { label: 'Unslop', text: 'Unslop this.' },
-  { label: 'Shorten', text: 'Make this tighter without losing the point.' },
-  { label: 'Fix grammar', text: 'Fix grammar, spelling and punctuation only. Change nothing else.' },
-  { label: 'Critique', text: 'What is weak about this passage? Tell me in the chat, do not edit.' },
-]
-
 function ToolbarButton(p: { title: string; active?: boolean; disabled?: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
     <button
@@ -115,109 +112,153 @@ function ToolbarButton(p: { title: string; active?: boolean; disabled?: boolean;
   )
 }
 
-const STYLES = [
-  { id: 'p', name: 'Body' },
-  { id: 'h1', name: 'Title' },
-  { id: 'h2', name: 'Heading' },
-  { id: 'h3', name: 'Subheading' },
-]
+const STYLES = [{ id: 'p', name: 'Body' }, ...[1, 2, 3, 4].map((n) => ({ id: `h${n}`, name: `Heading ${n}` }))]
 
-function Toolbar({ editor, onComment, onLink }: { editor: Editor; onComment: () => void; onLink: () => void }) {
+/** Room for the arrow. */
+const ARROW = 30
+
+function Toolbar({ editor, font, setFont, onComment, onLink }: { editor: Editor; font: string; setFont: (id: string) => void; onComment: () => void; onLink: () => void }) {
   const c = () => editor.chain().focus()
-  const block = editor.isActive('heading', { level: 1 })
-    ? 'h1'
-    : editor.isActive('heading', { level: 2 })
-      ? 'h2'
-      : editor.isActive('heading', { level: 3 })
-        ? 'h3'
-        : 'p'
+  const level = editor.isActive('heading') ? editor.getAttributes('heading').level : 0
+  const block = level ? `h${level}` : 'p'
   const I = 16
-  // When the column is too narrow for every button, the row scrolls; fade the side that has more.
-  const scroller = useRef<HTMLDivElement>(null)
-  const [edge, setEdge] = useState('')
+  const [more, setMore] = useState(false)
+  /** These open a box of their own at the text. */
+  const away = (open: () => void) => () => {
+    setMore(false)
+    open()
+  }
+  /** Every tool in its order; null is a line between groups. */
+  const tools: React.ReactNode[] = [
+    <ToolbarButton key="Undo" title={withKeys('Undo', 'undo')} disabled={!editor.can().undo()} onClick={() => c().undo().run()}>
+      <Undo2 size={I} />
+    </ToolbarButton>,
+    <ToolbarButton key="Redo" title={withKeys('Redo', 'redo')} disabled={!editor.can().redo()} onClick={() => c().redo().run()}>
+      <Redo2 size={I} />
+    </ToolbarButton>,
+    null,
+    <Picker key="Font" className="font-select" label="Font" title="Font for reading and writing. Not saved in the file." value={fontOf(font).id} choices={FONTS.map((f) => ({ id: f.id, name: f.name, font: f.family }))} onPick={setFont}>
+      <span className="pill-value">{fontOf(font).name}</span>
+    </Picker>,
+    <Picker
+      key="Text style"
+      className="block-select"
+      label="Text style"
+      title="Text style"
+      value={block}
+      choices={STYLES}
+      onPick={(v) => {
+        if (v === 'p') c().setParagraph().run()
+        else c().setHeading({ level: Number(v[1]) as 1 | 2 | 3 | 4 }).run()
+      }}
+    >
+      <span className="pill-value">{level ? `Heading ${level}` : 'Body'}</span>
+    </Picker>,
+    null,
+    <ToolbarButton key="Bold" title={withKeys('Bold', 'bold')} active={editor.isActive('bold')} onClick={() => c().toggleBold().run()}>
+      <Bold size={I} />
+    </ToolbarButton>,
+    <ToolbarButton key="Italic" title={withKeys('Italic', 'italic')} active={editor.isActive('italic')} onClick={() => c().toggleItalic().run()}>
+      <Italic size={I} />
+    </ToolbarButton>,
+    <ToolbarButton key="Strikethrough" title={withKeys('Strikethrough', 'strike')} active={editor.isActive('strike')} onClick={() => c().toggleStrike().run()}>
+      <Strikethrough size={I} />
+    </ToolbarButton>,
+    <ToolbarButton key="Inline code" title={withKeys('Inline code', 'code')} active={editor.isActive('code')} onClick={() => c().toggleCode().run()}>
+      <Code size={I} />
+    </ToolbarButton>,
+    <ToolbarButton key="Link" title={withKeys('Link', 'link')} active={editor.isActive('link')} onClick={away(onLink)}>
+      <Link2 size={I} />
+    </ToolbarButton>,
+    null,
+    <ToolbarButton key="Bulleted list" title={withKeys('Bulleted list', 'bulleted')} active={editor.isActive('bulletList')} onClick={() => c().toggleBulletList().run()}>
+      <List size={I} />
+    </ToolbarButton>,
+    <ToolbarButton key="Numbered list" title={withKeys('Numbered list', 'numbered')} active={editor.isActive('orderedList')} onClick={() => c().toggleOrderedList().run()}>
+      <ListOrdered size={I} />
+    </ToolbarButton>,
+    <ToolbarButton key="Checklist" title={withKeys('Checklist', 'checklist')} active={editor.isActive('taskList')} onClick={() => c().toggleTaskList().run()}>
+      <ListChecks size={I} />
+    </ToolbarButton>,
+    <ToolbarButton key="Quote" title={withKeys('Quote', 'quote')} active={editor.isActive('blockquote')} onClick={() => c().toggleBlockquote().run()}>
+      <Quote size={I} />
+    </ToolbarButton>,
+    <ToolbarButton key="Code block" title="Code block" active={editor.isActive('codeBlock')} onClick={() => c().toggleCodeBlock().run()}>
+      <SquareCode size={I} />
+    </ToolbarButton>,
+    <ToolbarButton key="Table" title="Table" onClick={() => c().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()}>
+      <TableIcon size={I} />
+    </ToolbarButton>,
+    <ToolbarButton key="Footnote" title={withKeys('Footnote', 'footnote')} onClick={() => insertFootnote(editor)}>
+      <Superscript size={I} />
+    </ToolbarButton>,
+    null,
+    <ToolbarButton key="Comment" title={withKeys('Comment', 'comment')} disabled={editor.state.selection.empty} onClick={away(onComment)}>
+      <MessageSquarePlus size={I} />
+    </ToolbarButton>,
+  ]
+  // What does not fit in the row waits behind the arrow at its end.
+  const row = useRef<HTMLDivElement>(null)
+  const [fit, setFit] = useState({ count: tools.length, end: 0 })
   useLayoutEffect(() => {
-    const el = scroller.current
+    const el = row.current
     if (!el) return
-    const measure = () =>
-      setEdge(`${el.scrollLeft > 2 ? 'more-left' : ''} ${el.scrollLeft + el.clientWidth < el.scrollWidth - 2 ? 'more-right' : ''}`.trim())
+    const measure = () => {
+      const kids = [...el.children] as HTMLElement[]
+      const right = (k: HTMLElement) => k.offsetLeft + k.offsetWidth
+      let count = kids.length
+      if (right(kids[count - 1]) > el.clientWidth) {
+        count = kids.filter((k) => right(k) + ARROW <= el.clientWidth).length
+        while (count && kids[count - 1].classList.contains('sep')) count--
+      }
+      const end = count ? right(kids[count - 1]) : 0
+      setFit((was) => (was.count === count && was.end === end ? was : { count, end }))
+    }
     measure()
     const watch = new ResizeObserver(measure)
     watch.observe(el)
-    el.addEventListener('scroll', measure, { passive: true })
-    return () => {
-      watch.disconnect()
-      el.removeEventListener('scroll', measure)
-    }
+    return () => watch.disconnect()
   }, [])
+  const rest = tools.slice(fit.count)
+  while (rest.length && !rest[0]) rest.shift()
+  const pop = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!more) return
+    // The lists of the font and the text style open outside of it.
+    const onDown = (e: MouseEvent) => !pop.current?.contains(e.target as Node) && !(e.target as Element).closest?.('.menu.picker') && setMore(false)
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setMore(false)
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [more])
   return (
     <div className="toolbar" role="toolbar" aria-label="Formatting">
-      <div className={`toolbar-scroll ${edge}`} ref={scroller}>
-      <ToolbarButton title={`Undo (${keys('⌘Z')})`} disabled={!editor.can().undo()} onClick={() => c().undo().run()}>
-        <Undo2 size={I} />
-      </ToolbarButton>
-      <ToolbarButton title={`Redo (${keys('⇧⌘Z')})`} disabled={!editor.can().redo()} onClick={() => c().redo().run()}>
-        <Redo2 size={I} />
-      </ToolbarButton>
-      <span className="sep" />
-      <Picker
-        className="block-select"
-        label="Text style"
-        title="Text style"
-        value={block}
-        choices={STYLES}
-        onPick={(v) => {
-          if (v === 'p') c().setParagraph().run()
-          else c().setHeading({ level: Number(v[1]) as 1 | 2 | 3 }).run()
-        }}
-      >
-        <span className="pill-value">{STYLES.find((s) => s.id === block)?.name}</span>
-      </Picker>
-      <span className="sep" />
-      <ToolbarButton title={`Bold (${keys('⌘B')})`} active={editor.isActive('bold')} onClick={() => c().toggleBold().run()}>
-        <Bold size={I} />
-      </ToolbarButton>
-      <ToolbarButton title={`Italic (${keys('⌘I')})`} active={editor.isActive('italic')} onClick={() => c().toggleItalic().run()}>
-        <Italic size={I} />
-      </ToolbarButton>
-      <ToolbarButton title={`Strikethrough (${keys('⇧⌘S')})`} active={editor.isActive('strike')} onClick={() => c().toggleStrike().run()}>
-        <Strikethrough size={I} />
-      </ToolbarButton>
-      <ToolbarButton title={`Inline code (${keys('⌘E')})`} active={editor.isActive('code')} onClick={() => c().toggleCode().run()}>
-        <Code size={I} />
-      </ToolbarButton>
-      <ToolbarButton title={`Link (${keys('⌘K')})`} active={editor.isActive('link')} onClick={onLink}>
-        <Link2 size={I} />
-      </ToolbarButton>
-      <span className="sep" />
-      <ToolbarButton title={`Bulleted list (${keys('⇧⌘8')})`} active={editor.isActive('bulletList')} onClick={() => c().toggleBulletList().run()}>
-        <List size={I} />
-      </ToolbarButton>
-      <ToolbarButton title={`Numbered list (${keys('⇧⌘7')})`} active={editor.isActive('orderedList')} onClick={() => c().toggleOrderedList().run()}>
-        <ListOrdered size={I} />
-      </ToolbarButton>
-      <ToolbarButton title={`Checklist (${keys('⇧⌘9')})`} active={editor.isActive('taskList')} onClick={() => c().toggleTaskList().run()}>
-        <ListChecks size={I} />
-      </ToolbarButton>
-      <ToolbarButton title={`Quote (${keys('⇧⌘B')})`} active={editor.isActive('blockquote')} onClick={() => c().toggleBlockquote().run()}>
-        <Quote size={I} />
-      </ToolbarButton>
-      <ToolbarButton title="Code block" active={editor.isActive('codeBlock')} onClick={() => c().toggleCodeBlock().run()}>
-        <SquareCode size={I} />
-      </ToolbarButton>
-      <ToolbarButton title="Table" onClick={() => c().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()}>
-        <TableIcon size={I} />
-      </ToolbarButton>
-      <ToolbarButton title="Divider" onClick={() => c().setHorizontalRule().run()}>
-        <Minus size={I} />
-      </ToolbarButton>
-      <ToolbarButton title={`Footnote (${keys('⌥⌘F')})`} onClick={() => insertFootnote(editor)}>
-        <Superscript size={I} />
-      </ToolbarButton>
-      <span className="sep" />
-      <ToolbarButton title={`Comment (${keys('⌥⌘M')})`} disabled={editor.state.selection.empty} onClick={onComment}>
-        <MessageSquarePlus size={I} />
-      </ToolbarButton>
+      <div className="toolbar-row" ref={row}>
+        {tools.map((t, i) =>
+          t ? (
+            <span key={i} className="tool-slot" inert={i >= fit.count}>
+              {t}
+            </span>
+          ) : (
+            <span key={i} className={`sep ${i >= fit.count ? 'out' : ''}`} />
+          ),
+        )}
       </div>
+      {rest.length > 0 && (
+        <div className="tool-more" ref={pop} style={{ left: fit.end }}>
+          <button className={`tool ${more ? 'on' : ''}`} title="More tools" aria-label="More tools" aria-expanded={more} onMouseDown={(e) => e.preventDefault()} onClick={() => setMore(!more)}>
+            <ChevronDown size={15} />
+          </button>
+          {more && (
+            <div className="tool-pop" style={fit.end < 220 ? { left: -fit.end } : { right: 0, maxWidth: fit.end + ARROW }}>
+              {rest.map((t, i) => t ?? <span key={i} className="sep" />)}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   )
 }
@@ -284,6 +325,9 @@ interface Props {
   active: boolean
   userMode: EditMode
   setUserMode: (m: EditMode) => void
+  font: string
+  setFont: (id: string) => void
+  onSettings: (at: SettingsAt) => void
   onUseChat: () => void
   onError: (message: string) => void
   /** The document's menu, at the end of the toolbar. */
@@ -310,7 +354,8 @@ export function resolveInFolder(docPath: string, target: string): string | null 
   return parts.join('/')
 }
 
-export const EditorPane = memo(function EditorPane({ session, doc: file, active, userMode, setUserMode, onUseChat, onError, menu }: Props) {
+export const EditorPane = memo(function EditorPane({ session, doc: file, active, userMode, setUserMode, font, setFont, onSettings, onUseChat, onError, menu }: Props) {
+  useSettings()
   const snap = useDoc(file)
   const canvasRef = useRef<HTMLDivElement>(null)
   const agentId = useSession(session, (s) => s.chat?.agent ?? s.agent)
@@ -338,7 +383,7 @@ export const EditorPane = memo(function EditorPane({ session, doc: file, active,
     return true
   }
 
-  const extensions = useMemo(() => buildExtensions(`Start writing, or press ${keys('⇧⌘K')} to have it drafted for you…`), [])
+  const extensions = useMemo(() => buildExtensions(() => (keysFor('ask') ? `Start writing, or press ${keysFor('ask')} to have it drafted for you…` : 'Start writing…')), [])
   const editor = useEditor({
     extensions,
     content: '',
@@ -452,7 +497,7 @@ export const EditorPane = memo(function EditorPane({ session, doc: file, active,
     }
     if (!active) return close()
     const onAway = (e: Event) => {
-      if (!(e.target as Element | null)?.closest?.('.ask-pop, .bubble-link')) close()
+      if (!(e.target as Element | null)?.closest?.('.ask-pop, .bubble-link, .modal-back')) close()
     }
     document.addEventListener('mousedown', onAway, true)
     document.addEventListener('focusin', onAway, true)
@@ -497,6 +542,18 @@ export const EditorPane = memo(function EditorPane({ session, doc: file, active,
       return !!href
     }
   }, [editor, userMode, startAsk, startComment, setUserMode])
+
+  // The keys of a button ask about the selection at once, without the box.
+  useEffect(() => {
+    if (!editor || !active) return
+    onPromptKeys('asks', (q) => {
+      if (editor.state.selection.empty) return onError('Select some text first.')
+      session.ask({ text: promptText(q), path: file.path, kind: 'inline', selection: selectionContext(editor) })
+      setAsk(null)
+      onUseChat()
+    })
+    return () => onPromptKeys('asks', () => {})
+  }, [editor, active, session, file, onError, onUseChat])
 
   const doc = editor?.state.doc
   const suggestions = useMemo(() => (doc ? collectSuggestions(doc) : []), [doc])
@@ -664,14 +721,14 @@ export const EditorPane = memo(function EditorPane({ session, doc: file, active,
   return (
     <div className={`editor-pane ${active ? '' : 'behind'}`} aria-hidden={!active}>
       <div className="docbar">
-        <Toolbar editor={editor} onComment={startComment} onLink={openLink} />
+        <Toolbar editor={editor} font={font} setFont={setFont} onComment={startComment} onLink={openLink} />
         <span className="spacer" />
         {resolved.length > 0 && <Resolved threads={resolved} onReopen={(id) => file.reopenComment(id)} />}
         {suggestions.length > 0 && <Review doc={file} suggestions={suggestions} />}
         <Picker
           className={`mode-pick ${userMode}`}
           label="Your editing mode"
-          title={`How your own typing is treated (${keys('⇧⌘E')})`}
+          title={withKeys('How your own typing is treated', 'suggesting')}
           value={userMode}
           choices={[
             { id: 'direct', name: 'Editing', note: 'Your typing changes the text' },
@@ -746,7 +803,7 @@ export const EditorPane = memo(function EditorPane({ session, doc: file, active,
               <button className="bubble-ask" onClick={startAsk}>
                 <PenLine size={14} /> Ask {agent}
               </button>
-              <button onClick={startComment} title={`Comment (${keys('⌥⌘M')})`}>
+              <button onClick={startComment} title={withKeys('Comment', 'comment')}>
                 <MessageSquarePlus size={15} /> Comment
               </button>
               <span className="sep" />
@@ -835,11 +892,22 @@ export const EditorPane = memo(function EditorPane({ session, doc: file, active,
               </div>
               {ask.from !== ask.to && (
                 <div className="ask-chips">
-                  {QUICK_ASKS.map((q) => (
-                    <button key={q.label} onClick={() => submitAsk(q.text)}>
-                      {q.label}
+                  {quickAsks().map((q) => (
+                    <button
+                      key={q.id}
+                      title={[keysForPrompt('asks', q), 'Right-click to edit'].filter(Boolean).join(' · ')}
+                      onClick={() => submitAsk(promptText(q))}
+                      onContextMenu={(e) => {
+                        e.preventDefault()
+                        onSettings({ prompt: q.id })
+                      }}
+                    >
+                      {q.name}
                     </button>
                   ))}
+                  <button className="ask-add" title="Add a quick prompt" aria-label="Add a quick prompt" onClick={() => onSettings({ prompt: 'new' })}>
+                    <Plus size={14} />
+                  </button>
                 </div>
               )}
               {busy && <div className="ask-busy">{agent} is still working. This goes out when it is done.</div>}

@@ -139,8 +139,8 @@ export function userText(raw: string): { text: string; selection?: string; doc?:
   // Text a harness wrote into the user's turn on its own.
   if (/^\s*<(local-command-|task-notification|bash-|user-prompt-submit-hook|environment_context|user_instructions|turn_aborted|skills_instructions)/.test(s)) return null
   if (/^\s*(Caveat: |# AGENTS\.md instructions)/.test(s)) return null
-  // The app's own hidden direction on a margin comment.
-  s = s.replace(/\n\n\(This is a comment the user left in the margin[\s\S]*\)\s*$/, '')
+  // The app's own hidden direction on a margin comment, as it was sent before it went into the note.
+  s = s.replace(/\n\n\((This is a comment the user left in the margin|Left as a comment on the selected text\.)[\s\S]*\)\s*$/, '')
   s = s.trim()
   return s ? { text: s, selection, doc } : null
 }

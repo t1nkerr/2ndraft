@@ -28,7 +28,9 @@ Optional environment variables:
 
 ## Good to know
 
-- Press `⌘/` (`Ctrl+/` on Windows and Linux) for the keyboard shortcuts.
+- Select text and ask an agent about it. **+** adds a quick prompt of your own, with a shortcut if you like.
+- ⚡ in the chat box, or `/`, has your chat prompts. Change any prompt in Settings.
+- Press `⌘/` (`Ctrl+/` on Windows and Linux) for the keyboard shortcuts. Click one to change it.
 - Your `.md` files stay plain Markdown on disk (with pending changes applied). The pending redlines and comments themselves live in `.data`.
 - Agents run in the open folder with your own permissions and no permission prompts. Claude Code, Codex, and Pi follow their own settings; for Kimi Code and Antigravity, 2ndraft approves every step.
 - The server only accepts requests from its own page on your machine.

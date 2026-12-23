@@ -27,9 +27,9 @@
   --shadow-page: 0 1px 2px rgba(20, 24, 36, 0.05), 0 8px 28px rgba(20, 24, 36, 0.06);
   --shadow-pop: 0 2px 6px rgba(20, 24, 36, 0.08), 0 12px 32px rgba(20, 24, 36, 0.14);
   --ui: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', system-ui, sans-serif;
-  --serif: 'Charter', 'Iowan Old Style', 'Palatino Linotype', 'Songti SC', 'Noto Serif CJK SC', Cambria, Georgia, serif;
   --mono: 'SF Mono', ui-monospace, Menlo, 'Cascadia Mono', Consolas, monospace;
-  --doc-font: var(--serif);
+  --doc-font: Calibri, Carlito, sans-serif;
+  --doc-size: 18px;
   color-scheme: light;
 }
 
@@ -59,10 +59,6 @@
   --shadow-page: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 28px rgba(0, 0, 0, 0.25);
   --shadow-pop: 0 2px 6px rgba(0, 0, 0, 0.35), 0 12px 32px rgba(0, 0, 0, 0.45);
   color-scheme: dark;
-}
-
-:root[data-font='sans'] {
-  --doc-font: var(--ui);
 }
 
 * {
@@ -448,28 +444,42 @@ button:disabled {
   border: 1px solid var(--line);
   flex: none;
 }
-/* The formatting buttons scroll when the column is narrow; asking the agent always stays in view. */
-.toolbar-scroll {
+/* What does not fit is out of sight here, and behind the arrow instead. */
+.toolbar-row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 1px;
   flex: 1 1 auto;
   min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
+  overflow: hidden;
 }
-/* A soft edge where more buttons are waiting off to the side. */
-.toolbar-scroll.more-right {
-  mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+.tool-slot {
+  display: flex;
+  flex: none;
 }
-.toolbar-scroll.more-left {
-  mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent);
+.tool-slot[inert],
+.toolbar .sep.out {
+  visibility: hidden;
 }
-.toolbar-scroll.more-left.more-right {
-  mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent);
+.tool-more {
+  position: absolute;
 }
-.toolbar-scroll::-webkit-scrollbar {
-  display: none;
+.tool-pop {
+  position: absolute;
+  top: calc(100% + 8px);
+  z-index: 40;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1px;
+  width: max-content;
+  max-width: calc(100cqw - 20px);
+  padding: 4px;
+  border-radius: 11px;
+  background: var(--page);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-pop);
 }
 .tool {
   display: inline-grid;
@@ -655,15 +665,11 @@ kbd {
 
 .prose {
   outline: none;
-  font: 17px/1.72 var(--doc-font);
+  font: var(--doc-size)/1.65 var(--doc-font);
   color: var(--ink);
   word-wrap: break-word;
   caret-color: var(--accent);
   min-height: 300px;
-}
-:root[data-font='sans'] .prose {
-  font-size: 16px;
-  line-height: 1.68;
 }
 .prose > :first-child,
 .prose > ins:first-child > :first-child {
@@ -1748,7 +1754,16 @@ kbd {
   background: var(--hover);
 }
 .ws-icon,
-.fp-target-icon,
+.fp-target-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
 .ws-text {
   display: flex;
   flex-direction: column;
@@ -1828,8 +1843,7 @@ kbd {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.menu button kbd,
-.side-open kbd {
+.menu button kbd {
   margin-left: auto;
   padding-left: 12px;
 }
@@ -1901,29 +1915,6 @@ kbd {
 .tree-empty .link-btn {
   display: flex;
   margin: 8px 0 0 -8px;
-}
-.side-open {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  flex: none;
-  height: 34px;
-  margin: 8px;
-  padding: 0 10px;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  background: var(--page);
-  color: var(--ink-2);
-  font-weight: 500;
-  text-align: left;
-}
-.side-open:hover {
-  background: var(--hover);
-  color: var(--ink);
-}
-.side-open svg {
-  flex: none;
-  color: var(--ink-3);
 }
 
 /* ---------- folder chooser ---------- */
@@ -2464,6 +2455,7 @@ kbd {
   padding: 6px 10px 4px;
 }
 .docbar .toolbar {
+  position: relative;
   flex: 0 1 auto;
   min-width: 60px;
   max-width: none;
@@ -2603,6 +2595,45 @@ kbd {
 }
 .mention-pop .qo-list {
   max-height: 250px;
+}
+.prompt-pop {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  z-index: 40;
+  min-width: 150px;
+  max-width: 100%;
+  max-height: 280px;
+  overflow-y: auto;
+  padding: 4px;
+  border-radius: 11px;
+  background: var(--page);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-pop);
+}
+.prompt-pop.from-menu {
+  right: 0;
+}
+.prompt-pop.from-slash {
+  left: 0;
+}
+.prompt-pop button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  height: auto;
+  min-height: 25px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 13px;
+  text-align: left;
+}
+.prompt-pop button.at {
+  background: var(--accent-soft);
+}
+.prompt-pop button.edit {
+  color: var(--ink-3);
 }
 .queued {
   display: flex;
@@ -2820,30 +2851,42 @@ kbd {
   color: var(--ink-3);
 }
 
-.block-select {
-  width: 98px;
+.block-select,
+.font-select {
+  width: 86px;
   height: 28px;
   border-radius: 7px;
   font-size: 13px;
   font-weight: 500;
 }
-.block-select .pill-value {
+.block-select {
+  width: 94px;
+}
+.block-select .pill-value,
+.font-select .pill-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   flex: 1;
   text-align: left;
 }
 .menu.picker {
   position: fixed;
   z-index: 150;
-  min-width: 150px;
+  min-width: 0;
+  padding: 4px;
   max-width: 340px;
   max-height: min(420px, calc(100vh - 16px));
   overflow-y: auto;
 }
 .menu.picker button {
   height: auto;
-  min-height: 30px;
-  gap: 6px;
-  padding: 5px 12px 5px 7px;
+  min-height: 24px;
+  gap: 8px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 13px;
+  line-height: 1.35;
 }
 .menu.picker button:hover:not(:disabled) {
   background: none;
@@ -2851,13 +2894,7 @@ kbd {
 .menu.picker button.at:not(:disabled) {
   background: var(--accent-soft);
 }
-.picker-check {
-  flex: none;
-  margin-left: auto;
-  width: 14px;
-  height: 14px;
-}
-.menu .picker-check svg {
+.menu.picker button[aria-selected='true'] .picker-name {
   color: var(--accent);
 }
 .picker-name {
@@ -3095,24 +3132,174 @@ kbd {
 }
 
 /* ---------- the list of shortcuts ---------- */
-.shortcuts {
-  width: min(860px, calc(100vw - 40px));
-  max-height: calc(100vh - 60px);
-  overflow-y: auto;
-  padding: 22px 28px 8px;
+.settings {
+  position: relative;
+  display: flex;
+  width: min(820px, calc(100vw - 40px));
+  height: min(620px, calc(100vh - 60px));
   border-radius: 14px;
   background: var(--page);
   border: 1px solid var(--line);
   box-shadow: var(--shadow-pop);
   outline: none;
-  columns: 3 220px;
+  overflow: hidden;
+}
+.settings-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: none;
+  width: 168px;
+  padding: 18px 10px;
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+}
+.settings-nav h1 {
+  margin: 0 0 10px;
+  padding: 0 9px;
+  font: 600 13px var(--ui);
+  color: var(--ink-3);
+}
+.settings-nav button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 7px;
+  color: var(--ink-2);
+}
+.settings-nav button:hover {
+  background: var(--hover);
+}
+.settings-nav button[aria-selected='true'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.settings-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+}
+.settings-page {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 18px 28px 24px;
+}
+.settings-title {
+  margin: 0;
+  font: 600 17px var(--ui);
+}
+.settings-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 25px;
+  margin: 4px 0 14px;
+}
+.settings-note p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.prompts .settings-title {
+  margin-bottom: 14px;
+}
+.prompts section + div,
+.prompts section + section {
+  margin-top: 26px;
+}
+.prompts h3 {
+  margin: 0;
+  font: 600 13px var(--ui);
+  color: var(--accent);
+}
+.prompts section > p svg {
+  vertical-align: -1.5px;
+}
+.prompts section > p {
+  margin: 2px 0 8px;
+  font-size: 12.5px;
+  color: var(--ink-3);
+}
+.prompts ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.prompt-row {
+  display: grid;
+  grid-template-columns: 18px 130px minmax(0, 1fr) 88px 28px;
+  gap: 6px;
+  align-items: start;
+  padding: 3px 0;
+}
+.prompt-row.held {
+  opacity: 0.6;
+}
+.prompt-head {
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.prompt-head span {
+  padding-left: 2px;
+}
+.prompt-grip {
+  display: grid;
+  place-items: center;
+  height: 34px;
+  border-radius: 5px;
+  color: var(--ink-3);
+  cursor: grab;
+}
+.prompt-grip:hover {
+  color: var(--ink);
+}
+.prompt-row :is(input, textarea) {
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  outline: none;
+  background: none;
+  font-size: 13px;
+  line-height: 20px;
+}
+.prompt-row textarea {
+  field-sizing: content;
+  max-height: 220px;
+  resize: none;
+}
+.prompt-row :is(input, textarea):focus {
+  border-color: var(--accent);
+}
+.prompt-keys {
+  display: flex;
+  align-items: center;
+  height: 34px;
+}
+.settings .prompt-keys .key {
+  margin: 0;
+}
+.prompt-row .icon-btn {
+  margin-top: 3px;
+}
+.prompt-add {
+  display: flex;
+  gap: 6px;
+  margin: 10px 0 0 24px;
+}
+.shortcuts-list {
+  columns: 2;
   column-gap: 36px;
 }
 .shortcuts section {
   break-inside: avoid;
   margin-bottom: 18px;
 }
-.shortcuts h2 {
+.shortcuts h3 {
   margin: 0 0 6px;
   font: 600 12px var(--ui);
   color: var(--accent);
@@ -3130,8 +3317,72 @@ kbd {
 .shortcuts dd {
   margin: 0;
 }
-.shortcuts kbd {
+.settings kbd {
   white-space: pre;
   font-size: 12px;
   color: var(--ink-2);
+}
+.shortcuts dl div {
+  align-items: center;
+  min-height: 27px;
+  padding: 1px 0;
+}
+.shortcuts dd {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.settings .key {
+  min-height: 23px;
+  margin-right: -7px;
+  padding: 0 7px;
+  border-radius: 6px;
+}
+.settings .key:hover {
+  background: var(--hover);
+}
+.settings .key.on {
+  background: var(--accent-soft);
+}
+.settings .key.on kbd {
+  color: var(--accent);
+}
+.settings .key-reset {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  color: var(--ink-3);
+}
+.settings .key-reset:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+/* ---------- a button of one's own in the ask box ---------- */
+.ask-chips .ask-add {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  padding: 0;
+}
+.side-foot {
+  flex: none;
+  padding: 6px 8px 8px;
+}
+.side-foot button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 7px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.side-foot button:hover {
+  background: var(--hover);
+  color: var(--ink);
 }

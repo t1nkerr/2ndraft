@@ -8,6 +8,24 @@ export type { AgentId }
 /** Who made a change: the user, one of the agents, or something else that edited the file. */
 export type Author = 'user' | 'external' | AgentId
 
+/** A prompt kept under a name, for the selected text or for the whole document. */
+export interface QuickAsk {
+  id: string
+  name: string
+  /** What is sent, and shown in the chat. Without it, the name is. */
+  more?: string
+}
+
+/** What the user has set, where it differs from the usual. */
+export interface Settings {
+  /** Other keys for an action, by its id; '' for none. */
+  keys?: Record<string, string>
+  /** For selected text. */
+  asks?: QuickAsk[]
+  /** For the whole document. */
+  docAsks?: QuickAsk[]
+}
+
 export interface CommentReply {
   id: string
   author: Author

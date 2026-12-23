@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { after, before, test } from 'node:test'
+import { userText } from '../server/harness/util'
 import { findBin, within } from '../server/platform'
 import { connect, startApp, type App } from './app'
 
@@ -168,4 +169,22 @@ test('gives the sessions as they last were without asking again', async () => {
   } finally {
     await own.stop()
   }
+})
+
+test('keeps settings, and turns down what is not one', async () => {
+  const asks = [{ id: 'a', name: 'House style', more: 'Short words.' }]
+  assert.deepEqual((await app.api('/api/settings')).json, {})
+  assert.equal((await app.api('/api/settings', { asks })).status, 200)
+  assert.equal((await app.api('/api/settings', { keys: { bold: '⌘Y' } })).status, 200)
+  assert.equal((await app.api('/api/settings', { keys: { bold: 1 } })).status, 400)
+  assert.equal((await app.api('/api/settings', { asks: 'x' })).status, 400)
+  assert.equal((await app.api('/api/settings', { docAsks: [{ id: 'b' }] })).status, 400)
+  assert.equal((await app.api('/api/settings', { docAsks: asks })).status, 200)
+  assert.deepEqual((await app.api('/api/settings')).json, { asks, keys: { bold: '⌘Y' }, docAsks: asks })
+})
+
+test('leaves hidden instructions out when a session is read back', () => {
+  const note = '<second_draft>\nIn view: a.md\n<instructions>\nShort words.\n</instructions>\n</second_draft>\n\nHouse style'
+  assert.equal(userText(note)?.text, 'House style')
+  assert.equal(userText('Check this\n\n(Left as a comment on the selected text. Answer there: comment, reply_to x.)')?.text, 'Check this')
 })

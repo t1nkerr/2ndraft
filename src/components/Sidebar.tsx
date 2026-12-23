@@ -1,7 +1,7 @@
-import { keys } from '../keys'
+import { keysFor } from '../shortcuts'
 import type { AgentId } from '../../shared/agents'
 import { memo, useEffect, useRef, useState } from 'react'
-import { Check, ChevronRight, ChevronsUpDown, FilePlus, FileText, Folder, FolderOpen, FolderPlus, Plus, Search, Trash2, Pencil, X } from 'lucide-react'
+import { Check, ChevronRight, ChevronsUpDown, FilePlus, FileText, Folder, FolderOpen, FolderPlus, Plus, Search, Trash2, Pencil, X, Settings } from 'lucide-react'
 import type { TreeNode } from '../../shared/types'
 import { api } from '../api'
 
@@ -210,11 +210,12 @@ interface Props {
   onError: (message: string) => void
   /** Show the folder chooser. */
   onChooseFolder: () => void
+  onSettings: () => void
   /** Open a folder the user has opened before. */
   onSwitch: (path: string) => void
 }
 
-export const Sidebar = memo(function Sidebar({ ws, current, review, onOpen, onRename, onDelete, refresh, onError, onChooseFolder, onSwitch }: Props) {
+export const Sidebar = memo(function Sidebar({ ws, current, review, onOpen, onRename, onDelete, refresh, onError, onChooseFolder, onSettings, onSwitch }: Props) {
   const [creating, setCreating] = useState<'doc' | 'folder' | null>(null)
   const [menu, setMenu] = useState(false)
   const [find, setFind] = useState('')
@@ -320,7 +321,7 @@ export const Sidebar = memo(function Sidebar({ ws, current, review, onOpen, onRe
                 onChooseFolder()
               }}
             >
-              <FolderOpen size={15} /> Open another folder…<kbd>{keys('⇧⌘O')}</kbd>
+              <FolderOpen size={15} /> Open another folder…<kbd>{keysFor('folder')}</kbd>
             </button>
           </div>
         )}
@@ -410,12 +411,11 @@ export const Sidebar = memo(function Sidebar({ ws, current, review, onOpen, onRe
           </div>
         )}
       </div>
-
-      <button className="side-open" onClick={onChooseFolder}>
-        <FolderOpen size={15} />
-        <span>Open folder…</span>
-        <kbd>{keys('⇧⌘O')}</kbd>
-      </button>
+      <div className="side-foot">
+        <button onClick={onSettings}>
+          <Settings size={15} /> Settings
+        </button>
+      </div>
     </nav>
   )
 })

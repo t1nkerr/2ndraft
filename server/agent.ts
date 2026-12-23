@@ -544,8 +544,9 @@ export class ChatManager {
     // Asked from a spot in the document with nothing selected: "here" means there.
     else if (msg.kind === 'inline' && msg.selection?.block) lines.push(`The cursor is in the passage that begins: “${clip(msg.selection.block, 160)}”`)
 
-    const ask = msg.instruction ? `${msg.text}\n\n(${msg.instruction})` : msg.text
-    return `<second_draft>\n${lines.join('\n')}\n</second_draft>\n\n${ask}`
+    // In here, not with the message: what is in this note is left out when the session is read back.
+    if (msg.instruction) lines.push(`How the user wants this message carried out:\n<instructions>\n${msg.instruction.replace(/<\/?second_draft>/g, '')}\n</instructions>`)
+    return `<second_draft>\n${lines.join('\n')}\n</second_draft>\n\n${msg.text}`
   }
 
   async send(id: string, abs: string | null, others: string[], msg: SendMsg) {
