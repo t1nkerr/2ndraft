@@ -162,7 +162,7 @@ try {
   await page.mouse.move(700, 790)
   await shot('b-done')
   if (still) {
-    const p = await browser.newPage({ viewport: { width: 1360, height: 820 }, deviceScaleFactor: 2, colorScheme: 'dark' })
+    const p = await browser.newPage({ viewport: { width: 1360, height: 850 }, deviceScaleFactor: 2, colorScheme: 'dark' })
     await p.goto(`http://localhost:${PORT}`)
     await p.getByText('Field guide', { exact: true }).first().click()
     await p.locator('.marker-yes').first().waitFor()
