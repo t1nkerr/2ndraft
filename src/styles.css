@@ -1,4 +1,6 @@
+/* The bar at the top of the window. */
 :root {
+  --bar: 42px;
   --bg: #f1f1f1;
   --panel: #f8f8f8;
   --page: #ffffff;
@@ -12,7 +14,6 @@
   --accent: #006c96;
   --accent-ink: #ffffff;
   --accent-soft: #dcf1f9;
-  --logo: #006c96;
 
   --user: #13795b;
   --user-bg: #e2f3ec;
@@ -121,7 +122,7 @@ button:disabled {
   height: 100%;
 }
 .app:not(.alone) {
-  grid-template-rows: 42px minmax(0, 1fr);
+  grid-template-rows: var(--bar) minmax(0, 1fr);
 }
 .app:not(.alone) > .col,
 .main {
@@ -359,15 +360,47 @@ button:disabled {
   display: flex;
   align-items: center;
   flex: none;
-  height: 42px;
+  gap: 4px;
+  height: var(--bar);
   padding: 0 8px;
   border-bottom: 1px solid var(--line);
+}
+/* The app's own bar in place of the window's title. See strip.ts. */
+.app-pen {
+  display: none;
+}
+.strip {
+  --bar: clamp(38px, var(--strip-height), 42px);
+}
+.strip .app-pen {
+  display: block;
+  flex: none;
+  width: 17px;
+  height: 17px;
+  margin: 0 5px 0 4px;
+  color: var(--ink);
+}
+.strip :is(.topbar, .chat-head, .side-top) {
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+.strip :is(.topbar, .chat-head, .side-top) :is(button, input, .tab) {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+/* The pen is always in the first bar. */
+.strip :is(.topbar, .chat-head, .side-top):has(> .app-pen) {
+  padding-left: calc(var(--strip-left) + 4px);
+}
+.strip .chat-head,
+.strip .app:not(:has(.chat-head)) .topbar {
+  padding-right: calc(var(--strip-right) + 8px);
 }
 /* Below the top row, so that the button that shows it stays in reach. */
 .side.peek {
   position: fixed;
   z-index: 40;
-  top: 42px;
+  top: var(--bar);
   bottom: 0;
   left: 0;
   width: var(--side);
@@ -1819,7 +1852,7 @@ kbd {
 }
 .session-pop {
   position: absolute;
-  top: 44px;
+  top: calc(var(--bar) + 2px);
   left: 8px;
   right: 8px;
   z-index: 40;
@@ -2441,7 +2474,7 @@ kbd {
 .topbar,
 .chat-head {
   gap: 4px;
-  height: 42px;
+  height: var(--bar);
   padding: 0 8px;
 }
 .topbar {
@@ -3040,23 +3073,9 @@ kbd {
 }
 
 .block-select,
-.font-select {
-  width: 86px;
-  height: 28px;
-  border-radius: 7px;
-  font-size: 13px;
-  font-weight: 500;
-}
 /* Not as wide as the word in it, or the tools after it would move with the cursor. */
 .block-select {
   width: 94px;
-}
-.size-tool {
-  display: flex;
-  align-items: center;
-}
-.size-tool .tool {
-  width: 22px;
 }
 .size-select {
   justify-content: center;
@@ -3072,7 +3091,7 @@ kbd {
   display: none;
 }
 .block-select .pill-value,
-.font-select .pill-value {
+.look-font .pill-value {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3411,6 +3430,35 @@ kbd {
   margin: 0;
   font-size: 13px;
   color: var(--ink-2);
+}
+.look {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  row-gap: 8px;
+  max-width: 340px;
+  font-size: 13.5px;
+}
+.look-font {
+  width: 150px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  font-size: 13px;
+}
+.look-size {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+}
+.look-sample {
+  margin: 18px 0 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  font-family: var(--doc-font);
+  font-size: var(--doc-size);
 }
 .switches {
   max-width: 340px;

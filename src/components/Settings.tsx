@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Folder, GripVertical, Keyboard, Plus, RotateCcw, Trash2, X, Zap } from 'lucide-react'
+import { Folder, GripVertical, Keyboard, Minus, Plus, RotateCcw, Trash2, Type, X, Zap } from 'lucide-react'
 import type { QuickAsk } from '../../shared/types'
+import { Picker } from './Picker'
 import { api } from './Sidebar'
+import { FONTS, SIZES, fitSize, fontOf } from '../fonts'
 import { keys } from '../keys'
 import { USUAL, prompts, saveSettings, useSettings, type PromptList } from '../settings'
 import { assign, isChanged, keysOf, pressed, promptAction, record, refusal, shortcuts, type Action } from '../shortcuts'
@@ -9,8 +11,16 @@ import { assign, isChanged, keysOf, pressed, promptAction, record, refusal, shor
 /** What to show first: the shortcuts, or the prompts with the cursor in one of them (by id) or in a new one. */
 export type SettingsAt = 'shortcuts' | 'prompts' | 'docPrompts' | { prompt: string | 'new' }
 
-export function SettingsWindow({ at, onClose, onFolders }: { at: SettingsAt; onClose: () => void; /** Other folders are to be shown. */ onFolders: () => void }) {
-  const [tab, setTab] = useState<'prompts' | 'shortcuts' | 'folders'>(at === 'shortcuts' ? 'shortcuts' : 'prompts')
+/** How documents are shown. */
+interface TextLook {
+  font: string
+  setFont: (id: string) => void
+  size: number
+  setSize: (size: number) => void
+}
+
+export function SettingsWindow({ at, onClose, onFolders, text }: { text: TextLook; at: SettingsAt; onClose: () => void; /** Other folders are to be shown. */ onFolders: () => void }) {
+  const [tab, setTab] = useState<'prompts' | 'shortcuts' | 'appearance' | 'folders'>(at === 'shortcuts' ? 'shortcuts' : 'prompts')
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !e.isComposing && onClose()
     document.addEventListener('keydown', onKey)
@@ -27,15 +37,51 @@ export function SettingsWindow({ at, onClose, onFolders }: { at: SettingsAt; onC
           <button role="tab" aria-selected={tab === 'shortcuts'} onClick={() => setTab('shortcuts')}>
             <Keyboard size={15} /> Shortcuts
           </button>
+          <button role="tab" aria-selected={tab === 'appearance'} onClick={() => setTab('appearance')}>
+            <Type size={15} /> Appearance
+          </button>
           <button role="tab" aria-selected={tab === 'folders'} onClick={() => setTab('folders')}>
             <Folder size={15} /> Hidden folders
           </button>
         </nav>
-        {tab === 'prompts' ? <Prompts at={at} /> : tab === 'shortcuts' ? <Shortcuts /> : <Folders onChange={onFolders} />}
+        {tab === 'prompts' ? <Prompts at={at} /> : tab === 'shortcuts' ? <Shortcuts /> : tab === 'appearance' ? <Appearance {...text} /> : <Folders onChange={onFolders} />}
         <button className="icon-btn settings-close" title="Close (Esc)" aria-label="Close settings" onClick={onClose}>
           <X size={16} />
         </button>
       </div>
+    </div>
+  )
+}
+
+// ---------- appearance ----------
+
+function Appearance({ font, setFont, size, setSize }: TextLook) {
+  const sizes = SIZES.includes(size) ? SIZES : [...SIZES, size].sort((a, b) => a - b)
+  return (
+    <div className="settings-page" role="tabpanel" aria-label="Appearance">
+      <h2 className="settings-title">Appearance</h2>
+      <div className="settings-note">
+        <p>How documents look here. Your files stay the same.</p>
+      </div>
+      <div className="look">
+        <span>Font</span>
+        <Picker className="look-font" label="Font" value={fontOf(font).id} choices={FONTS.map((f) => ({ id: f.id, name: f.name, font: f.family }))} onPick={setFont}>
+          <span className="pill-value">{fontOf(font).name}</span>
+        </Picker>
+        <span>Text size</span>
+        <span className="look-size">
+          <button className="icon-btn" aria-label="Smaller text" disabled={fitSize(size - 1) === size} onClick={() => setSize(fitSize(size - 1))}>
+            <Minus size={14} />
+          </button>
+          <Picker className="size-select" label="Text size" value={String(size)} choices={sizes.map((n) => ({ id: String(n), name: String(n) }))} onPick={(v) => setSize(Number(v))}>
+            {size}
+          </Picker>
+          <button className="icon-btn" aria-label="Larger text" disabled={fitSize(size + 1) === size} onClick={() => setSize(fitSize(size + 1))}>
+            <Plus size={14} />
+          </button>
+        </span>
+      </div>
+      <p className="look-sample">The quick brown fox jumps over the lazy dog.</p>
     </div>
   )
 }

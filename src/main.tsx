@@ -1,10 +1,12 @@
 import { Component, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App'
+import { followStrip } from './strip'
 import { quickTips } from './tips'
 import './styles.css'
 
 quickTips()
+followStrip()
 
 /** If the interface breaks, say so and offer the way back, rather than leave an empty window. */
 class Crash extends Component<{ children: ReactNode }, { error: Error | null }> {

@@ -288,34 +288,44 @@ test('the toolbar stays put when the cursor goes from a heading to the text', as
   assert.equal(at.Body, at['Heading 1'])
 })
 
-test('the font is picked in the toolbar and kept', async () => {
+test('the font and size are picked in the settings and kept', async () => {
   const family = () => page.locator('.editor-pane:not(.behind) .prose').evaluate((el) => getComputedStyle(el).fontFamily)
   assert.match(await family(), /^Calibri, Carlito/)
-  await page.getByRole('button', { name: 'Font', exact: true }).click()
+  const settings = page.getByRole('dialog', { name: 'Settings' })
+  const open = async () => {
+    await page.getByRole('button', { name: 'Settings', exact: true }).click()
+    await settings.getByRole('tab', { name: 'Appearance' }).click()
+  }
+  // They change nothing in the file, so they are not among the tools that do.
+  for (const name of ['Font', 'Text size']) assert.equal(await page.getByRole('button', { name, exact: true }).count(), 0)
+  await open()
+  await settings.getByRole('button', { name: 'Font', exact: true }).click()
   await page.getByRole('option', { name: 'Georgia' }).click()
   assert.match(await family(), /^Georgia/)
   // The size: by a step, from the list, with the keys; it stays when the font changes, and is kept.
   const size = () => page.locator('.editor-pane:not(.behind) .prose').evaluate((el) => getComputedStyle(el).fontSize)
-  const bar = page.locator('.editor-pane:not(.behind) .toolbar')
   assert.equal(await size(), '17px')
-  await bar.getByRole('button', { name: 'Larger text' }).click()
+  await settings.getByRole('button', { name: 'Larger text' }).click()
   assert.equal(await size(), '18px')
-  await bar.getByRole('button', { name: 'Text size', exact: true }).click()
+  await settings.getByRole('button', { name: 'Text size', exact: true }).click()
   await page.getByRole('option', { name: '24', exact: true }).click()
   assert.equal(await size(), '24px')
   await page.keyboard.press(`${MOD}+Shift+Comma`)
   assert.equal(await size(), '23px')
-  await bar.getByRole('button', { name: 'Font', exact: true }).click()
+  await settings.getByRole('button', { name: 'Font', exact: true }).click()
   await page.getByRole('option', { name: 'Arial' }).click()
   assert.equal(await size(), '23px')
-  await bar.getByRole('button', { name: 'Font', exact: true }).click()
+  await settings.getByRole('button', { name: 'Font', exact: true }).click()
   await page.getByRole('option', { name: 'Georgia' }).click()
   await page.reload()
   await page.locator('.editor-pane:not(.behind)').getByText('The cat sat').waitFor()
   assert.match(await family(), /^Georgia/)
   assert.equal(await size(), '23px')
-  await bar.getByRole('button', { name: 'Text size', exact: true }).click()
+  await open()
+  await settings.getByRole('button', { name: 'Text size', exact: true }).click()
   await page.getByRole('option', { name: '17', exact: true }).click()
+  await page.keyboard.press('Escape')
+  await settings.waitFor({ state: 'detached' })
 })
 
 test('a table is made, changed by its menus and handles, and suggested changes to it can be taken back', async () => {
@@ -446,6 +456,45 @@ test('rejecting a suggestion leaves the one right beside it', async () => {
   await pane.locator('.docbar .count', { hasText: /^2$/ }).waitFor()
   await pane.getByRole('button', { name: /^Reject/ }).first().click()
   await onDisk('Side.md', (s) => s === '| Bird |\n| --- |\n| Dove |\n| Rook |\n')
+})
+
+test('as an app its bar stands clear of the window\'s own buttons, with the pen before it', async () => {
+  // In a browser tab there is no pen.
+  assert.equal(await page.locator('.app-pen').first().isVisible(), false)
+  const own = await browser.newPage({ viewport: { width: 1300, height: 800 } })
+  try {
+    // What an installed app is told when its title bar is hidden: 78 pixels are taken on the left, 60 on the right.
+    await own.addInitScript(`{
+      const overlay = Object.assign(new EventTarget(), { visible: true, getTitlebarAreaRect: () => new DOMRect(78, 0, innerWidth - 138, 33) })
+      Object.defineProperty(navigator, 'windowControlsOverlay', { value: overlay })
+    }`)
+    await own.goto(app.url)
+    await own.locator('.sidebar').getByText('Notes', { exact: true }).click()
+    const pen = own.locator('.app-pen')
+    const clear = async (what: string) => {
+      await own.waitForTimeout(350)
+      assert.equal(await pen.count(), 1, what)
+      assert.ok((await pen.boundingBox())!.x >= 78, what)
+      for (const b of await own.locator('.topbar button, .chat-head button, .side-top button').all()) {
+        const box = await b.boundingBox()
+        if (box) assert.ok(box.x >= 78 && box.x + box.width <= 1240, `${what}: ${await b.getAttribute('aria-label')} at ${box.x}`)
+      }
+    }
+    await clear('All open')
+    await own.getByRole('button', { name: 'Toggle chat' }).click()
+    await clear('No chat')
+    await own.getByRole('button', { name: 'Toggle workspace' }).click()
+    await clear('Only the document')
+    await own.locator('.prose').click()
+    while (await own.locator('.topbar .tab').count()) await own.keyboard.press(process.platform === 'darwin' ? 'Control+w' : 'Alt+w')
+    await clear('Only the chat')
+    // With nothing left to close, the browser is not left to close the window.
+    await own.evaluate(() => addEventListener('keydown', (e) => ((window as any).held = e.defaultPrevented)))
+    await own.keyboard.press(`${MOD}+w`)
+    assert.equal(await own.evaluate(() => (window as any).held), true)
+  } finally {
+    await own.close()
+  }
 })
 
 test('settings open and close with their shortcut, from the text too', async () => {

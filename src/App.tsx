@@ -9,6 +9,7 @@ import type { EditMode } from '../shared/types'
 import { Session, useSession, untouched } from './session'
 import * as docApi from './editor/doc'
 import { EditorPane } from './components/EditorPane'
+import { Pen } from './components/Logo'
 import { ChatPanel, closeChats } from './components/Chat'
 import { DocTabs } from './components/DocTabs'
 import { Menu } from './components/Menu'
@@ -237,15 +238,14 @@ export default function App() {
     }
   }, [])
 
-  /** Close the chat or the document, whichever is in use. False when nothing is left to close but the window. */
+  /** Close the chat or the document, whichever is in use. When nothing is left the window stays: closing it would quit the app. */
   const closeTab = useCallback(() => {
     const { doc, chat, chats } = session
     if (doc && !(inChat.current && document.querySelector('.chat'))) session.closeDocs([doc.path])
     else if (chat && !(chats.length === 1 && untouched(chat))) {
       closeChats(session, [chat.key])
       focusChat()
-    } else return !!doc
-    return true
+    }
   }, [focusChat])
 
   useEffect(() => {
@@ -270,7 +270,7 @@ export default function App() {
         else if (e.key === 'o') setFinding(true)
         else if (e.key === '/') setSetting((on) => (on ? null : 'shortcuts'))
         else if (e.key === ',') setSetting((on) => (on ? null : 'prompts'))
-        else if (e.key === 'w') done = closeTab()
+        else if (e.key === 'w') closeTab()
         else if (e.key === 's') notify('Every change is saved as you type.')
         else done = false
       } else if (isMac ? e.ctrlKey : e.altKey && !e.ctrlKey && !e.metaKey) {
@@ -432,21 +432,24 @@ export default function App() {
     <Sidebar ws={ws} review={review} current={doc?.path ?? null} onOpen={openDoc} onRename={renameDoc} onDelete={deleteDoc} refresh={refresh} onError={notify} onChooseFolder={chooseFolder} onSettings={openSettings} onSwitch={onSwitch} top={top} />
   )
   const sideToggle = (
-    <button
-      className="icon-btn"
-      aria-label="Toggle workspace"
-      aria-pressed={sidebarOpen}
-      onPointerEnter={(e) => !sidebarOpen && e.pointerType === 'mouse' && peek(true)}
-      onPointerLeave={() => !sidebarOpen && peek(false)}
-      onClick={() => {
-        clearTimeout(peekTimer.current)
-        setKept(peeking)
-        setPeeking(false)
-        setSidebarOpen(!sidebarOpen)
-      }}
-    >
-      <PanelLeft size={17} />
-    </button>
+    <>
+      <Pen />
+      <button
+        className="icon-btn"
+        aria-label="Toggle workspace"
+        aria-pressed={sidebarOpen}
+        onPointerEnter={(e) => !sidebarOpen && e.pointerType === 'mouse' && peek(true)}
+        onPointerLeave={() => !sidebarOpen && peek(false)}
+        onClick={() => {
+          clearTimeout(peekTimer.current)
+          setKept(peeking)
+          setPeeking(false)
+          setSidebarOpen(!sidebarOpen)
+        }}
+      >
+        <PanelLeft size={17} />
+      </button>
+    </>
   )
   const chatToggle = (
     <button className="icon-btn" title={withKeys('Chat', 'chat')} aria-label="Toggle chat" aria-pressed={chatOpen} onClick={() => setChatOpen(!chatOpen)}>
@@ -456,6 +459,11 @@ export default function App() {
   // With no document open the chat has the window to itself.
   const alone = !docs.length
   const showChat = chatOpen || alone
+  // What the browser draws around the window's buttons is as the bar beside them.
+  useEffect(() => {
+    const color = getComputedStyle(document.documentElement).getPropertyValue(showChat && !alone ? '--panel' : '--bg').trim()
+    document.querySelector('meta[name=theme-color]')?.setAttribute('content', color)
+  }, [theme, showChat, alone])
   // When the window is small the chat gives way first: the document keeps a readable width.
   const room = Math.max(300, windowWidth - (sidebarOpen ? sideWidth : 0) - 600)
   const shownChat = Math.min(chatWidth, room)
@@ -489,7 +497,7 @@ export default function App() {
           <div className="panes">
             {/* In the order they were first shown, not that of the tabs: moving an editor in the page loses its scroll position. */}
             {[...awake].map((d) => (
-              <EditorPane key={d.path} session={session} doc={d} active={d === doc} userMode={userMode} setUserMode={setUserMode} font={font} setFont={setFont} size={size} setSize={setSize} onSettings={setSetting} onUseChat={useChat} onError={notify} menu={docMenu} />
+              <EditorPane key={d.path} session={session} doc={d} active={d === doc} userMode={userMode} setUserMode={setUserMode} onSettings={setSetting} onUseChat={useChat} onError={notify} menu={docMenu} />
             ))}
           </div>
         </main>
@@ -525,7 +533,7 @@ export default function App() {
         </div>
       )}
 
-      {setting && <SettingsWindow at={setting} onClose={closeSettings} onFolders={refresh} />}
+      {setting && <SettingsWindow at={setting} onClose={closeSettings} onFolders={refresh} text={{ font, setFont, size, setSize }} />}
       {finding && <QuickOpen session={session} onClose={() => setFinding(false)} onOpen={openDoc} />}
       {picking && <FolderPicker onClose={() => setPicking(false)} onPick={switchFolder} />}
       {!online && ws && (
