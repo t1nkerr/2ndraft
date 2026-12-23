@@ -27,5 +27,5 @@ if (asked.startsWith('EDIT ')) {
   })
   const body = await res.text()
   say({ type: 'item.completed', item: { id: 'i1', type: 'agent_message', text: body.includes('Done') ? 'Edited.' : body } })
-} else say({ type: 'item.completed', item: { id: 'i1', type: 'agent_message', text: `Heard: ${asked}` } })
+} else say({ type: 'item.completed', item: { id: 'i1', type: 'agent_message', text: asked === 'SHOW' ? JSON.stringify({ args: process.argv.slice(2), prompt }) : `Heard: ${asked}` } })
 say({ type: 'turn.completed' })

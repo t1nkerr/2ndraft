@@ -374,6 +374,9 @@ test('a table is made, changed by its menus and handles, and suggested changes t
   await drag(await middle(pane.getByRole('button', { name: 'Column', exact: true })), { ...(await middle(cell('Bird'))), x: (await cell('Bird').boundingBox())!.x })
   await cell('Bird').click({ button: 'right' })
   await menu.getByRole('menuitemradio', { name: 'Align right' }).click()
+  // The header cannot be dragged off the top.
+  await cell('Home').hover()
+  await drag(await middle(pane.getByRole('button', { name: 'Row', exact: true })), await middle(cell('Dove')))
   await saved('| Home | Bird |\n| --- | ---: |\n| a\\|b | Swift |\n| cliff | Dove |')
   // A border is dragged. The file does not say so, but it stays.
   const width = async () => Math.round((await cell('Home').boundingBox())!.width)

@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { after, before, test } from 'node:test'
 import { userText } from '../server/harness/util'
-import { findBin, within } from '../server/platform'
+import { findBin, start, within } from '../server/platform'
 import { connect, startApp, type App } from './app'
 
 const WIN = process.platform === 'win32'
@@ -121,9 +121,23 @@ test('keeps the name given before the first message', async () => {
   w.close()
 })
 
-test('a name given here never reaches the agent', () => {
-  for (const f of ['agent.ts', 'harness/claude.ts', 'harness/pi.ts', 'harness/codex.ts', 'harness/acp.ts', 'harness/types.ts'])
-    assert.doesNotMatch(fs.readFileSync(path.join(import.meta.dirname, '../server', f), 'utf8'), /renameSession|title: chat\.title,\s*prompt/, f)
+test('a name given here never reaches the agent', async () => {
+  const w = await connect(app)
+  w.send({ t: 'chat.open', tab: 't1', fresh: true, agent: 'codex' })
+  const { session } = await w.next('chat.state')
+  w.send({ t: 'chat.rename', chat: session.id, title: 'Zebra' })
+  await w.next('chat.state', (m) => m.session.title === 'Zebra')
+  // Both when a session is begun and when it is taken up again.
+  let id = session.id
+  for (const count of [1, 3]) {
+    w.send(chatSend(id, 'SHOW'))
+    const done = await w.next('chat.state', (m) => !m.chat.running && m.chat.messages.length > count)
+    const given = (done.chat.messages.at(-1)!.parts![0] as any).text
+    assert.match(given, /"args":\[.*SHOW/s)
+    assert.doesNotMatch(given, /Zebra/)
+    id = done.session.id
+  }
+  w.close()
 })
 
 test('stopping an agent stops what it started', async () => {
@@ -144,12 +158,19 @@ test('stopping an agent stops what it started', async () => {
   w.close()
 })
 
-test('starts the agents installed here', () => {
-  // On the test machines the real ones are installed with npm first. Each must resolve to something that can be started.
-  for (const name of (process.env.EXPECT_AGENTS ?? '').split(',').filter(Boolean)) {
+// On the test machines the real ones are installed with npm first. They are not signed in, but can say their version.
+const expected = (process.env.EXPECT_AGENTS ?? '').split(',').filter(Boolean)
+test('starts the agents installed here', { skip: !expected.length && 'EXPECT_AGENTS names none' }, async () => {
+  for (const name of expected) {
     const bin = findBin(name)
     assert.ok(bin, `${name} was not found`)
-    if (WIN) assert.match(bin, /\.(exe|[cm]?js)$/i)
+    const child = start(bin, ['--version'], app.folder)
+    let out = ''
+    child.stdout.on('data', (d) => (out += d))
+    child.stdin.end()
+    const code = await new Promise((resolve, reject) => child.on('close', resolve).on('error', reject))
+    assert.equal(code, 0, name)
+    assert.match(out, /\d+\.\d+/, name)
   }
 })
 
@@ -162,13 +183,15 @@ test('works at medium effort unless another is picked, or there is no medium', a
 })
 
 test('gives the sessions as they last were without asking again', async () => {
-  const own = await startApp({ 'a.md': 'a' })
-  try {
-    const now = (await own.api('/api/sessions')).json.sessions
-    assert.deepEqual((await own.api('/api/sessions?last=1')).json.sessions, now)
-  } finally {
-    await own.stop()
-  }
+  const w = await connect(app)
+  w.send({ t: 'chat.open', tab: 't1', fresh: true, agent: 'codex' })
+  const { session } = await w.next('chat.state')
+  w.send(chatSend(session.id, 'Kept for later'))
+  const done = await w.next('chat.state', (m) => !m.chat.running && m.chat.messages.length > 1)
+  w.close()
+  const now = (await app.api('/api/sessions')).json.sessions
+  assert.ok(now.some((s: any) => s.id === done.session.id))
+  assert.deepEqual((await app.api('/api/sessions?last=1')).json.sessions, now)
 })
 
 test('keeps settings, and turns down what is not one', async () => {
