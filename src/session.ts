@@ -531,7 +531,8 @@ export interface ChatTab {
 }
 
 /** A new session nothing has been said in. */
-const untouched = (c: ChatTab) => !c.running && !c.queue.length && !c.messages.length && (c.info ? !!c.info.fresh : !c.id)
+/** A new chat in which nothing was said. */
+export const untouched = (c: ChatTab) => !c.running && !c.queue.length && !c.messages.length && (c.info ? !!c.info.fresh : !c.id)
 
 /** The tabs of a folder, as they are remembered between visits. */
 interface Saved {

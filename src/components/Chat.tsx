@@ -299,6 +299,13 @@ function Mark({ c }: { c: ChatTab }) {
   return <AgentIcon agent={c.agent} />
 }
 
+/** Close chats, asking first when an agent is at work in one. */
+export function closeChats(session: Session, keys: string[]) {
+  const busy = session.chats.filter((c) => keys.includes(c.key) && c.running)
+  if (busy.length && !confirm(`${busy.length === 1 ? `${agentName(busy[0].agent)} is` : `${busy.length} agents are`} still working. Stop and close?`)) return
+  session.closeChats(keys)
+}
+
 /** The chats: a tab for each session, and the one in front. */
 export function ChatPanel(p: PanelProps) {
   const { session } = p
@@ -310,11 +317,7 @@ export function ChatPanel(p: PanelProps) {
   /** Files are being dragged over the panel. */
   const [over, setOver] = useState(false)
 
-  const close = (keys: string[]) => {
-    const busy = chats.filter((c) => keys.includes(c.key) && c.running)
-    if (busy.length && !confirm(`${busy.length === 1 ? `${agentName(busy[0].agent)} is` : `${busy.length} agents are`} still working. Stop and close?`)) return
-    session.closeChats(keys)
-  }
+  const close = (keys: string[]) => closeChats(session, keys)
 
   return (
     <aside

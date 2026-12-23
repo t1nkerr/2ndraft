@@ -1,11 +1,14 @@
 // Stands in for Codex in the tests: prints the same JSON lines, and uses 2ndraft's document tools over MCP.
 import { spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 
 const say = (o) => console.log(JSON.stringify(o))
 let prompt = ''
 for await (const chunk of process.stdin) prompt += chunk
-say({ type: 'thread.started', thread_id: '00000000-0000-4000-8000-000000000001' })
+// A chat that goes on keeps its id.
+const id = process.argv.includes('resume') && process.argv.find((a) => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(a))
+say({ type: 'thread.started', thread_id: id || randomUUID() })
 
 const asked = prompt.split('</second_draft>').pop().trim()
 if (asked.startsWith('WAIT ')) {

@@ -6,10 +6,10 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, 
 import { getHTMLFromFragment } from '@tiptap/core'
 import { PanelLeft, PanelRight, Ellipsis, Copy, FileDown, Moon, Sun, CloudOff, Keyboard, Settings as SettingsIcon } from 'lucide-react'
 import type { EditMode } from '../shared/types'
-import { Session, useSession } from './session'
+import { Session, useSession, untouched } from './session'
 import * as docApi from './editor/doc'
 import { EditorPane } from './components/EditorPane'
-import { ChatPanel } from './components/Chat'
+import { ChatPanel, closeChats } from './components/Chat'
 import { DocTabs } from './components/DocTabs'
 import { Menu } from './components/Menu'
 import { QuickOpen } from './components/QuickOpen'
@@ -145,11 +145,6 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey)
   }, [size, setSize])
 
-  const folder = ws?.workspaceName
-  useEffect(() => {
-    document.title = folder ? `2ndraft ${folder}` : '2ndraft'
-  }, [folder])
-
   const notify = useCallback((message: string) => {
     setToast(message)
     window.setTimeout(() => setToast((t) => (t === message ? null : t)), 3500)
@@ -226,6 +221,33 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey, true)
   }, [])
 
+  // Which side was last clicked or typed in.
+  const inChat = useRef(false)
+  useEffect(() => {
+    const note = (e: Event) => {
+      const el = e.target instanceof Element ? e.target : null
+      if (el?.closest('.chat')) inChat.current = true
+      else if (el?.closest('.main, .topbar, .sidebar')) inChat.current = false
+    }
+    window.addEventListener('pointerdown', note, true)
+    window.addEventListener('focusin', note, true)
+    return () => {
+      window.removeEventListener('pointerdown', note, true)
+      window.removeEventListener('focusin', note, true)
+    }
+  }, [])
+
+  /** Close the chat or the document, whichever is in use. False when nothing is left to close but the window. */
+  const closeTab = useCallback(() => {
+    const { doc, chat, chats } = session
+    if (doc && !(inChat.current && document.querySelector('.chat'))) session.closeDocs([doc.path])
+    else if (chat && !(chats.length === 1 && untouched(chat))) {
+      closeChats(session, [chat.key])
+      focusChat()
+    } else return !!doc
+    return true
+  }, [focusChat])
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // Find looks in the document, not in the page around it. Asked for again from the find bar, the browser's own opens.
@@ -248,24 +270,26 @@ export default function App() {
         else if (e.key === 'o') setFinding(true)
         else if (e.key === '/') setSetting((on) => (on ? null : 'shortcuts'))
         else if (e.key === ',') setSetting((on) => (on ? null : 'prompts'))
+        else if (e.key === 'w') done = closeTab()
         else if (e.key === 's') notify('Every change is saved as you type.')
         else done = false
       } else if (isMac ? e.ctrlKey : e.altKey && !e.ctrlKey && !e.metaKey) {
         // The browser keeps ⌘W and ⌘1–9 (Ctrl on Windows) for its own tabs; with ⌃ (there Alt) they are ours.
+        // Only in a window of its own, as an app, does 2ndraft get ⌘W.
         const at = session.doc ? session.docs.indexOf(session.doc) : -1
         const n = session.docs.length
         const go = (i: number) => session.docs[i] && session.openDoc(session.docs[i].path)
         if (/^[1-9]$/.test(e.key)) go(Number(e.key) - 1)
         else if (e.key === '[' && n) go((at - 1 + n) % n)
         else if (e.key === ']' && n) go((at + 1) % n)
-        else if (e.key === 'w' && session.doc) session.closeDocs([session.doc.path])
+        else if (e.key === 'w') closeTab()
         else done = false
       } else done = false
       if (done) e.preventDefault()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [focusChat, notify])
+  }, [closeTab, focusChat, notify])
 
   useEffect(() => {
     onPromptKeys('docAsks', (q) => {

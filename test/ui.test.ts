@@ -48,6 +48,7 @@ const ask = async (text: string) => {
 }
 
 test('writes what is typed', async () => {
+  assert.equal(await page.title(), '2ndraft')
   await page.getByText('The cat sat').click()
   await page.keyboard.press('End')
   await page.keyboard.type(' Typed here.')
@@ -454,6 +455,37 @@ test('settings open and close with their shortcut, from the text too', async () 
   await settings.waitFor()
   await page.keyboard.press(`${MOD}+Comma`)
   await settings.waitFor({ state: 'detached' })
+})
+
+test('closing a tab closes the chat or the document, whichever is in use', async () => {
+  const docs = page.locator('.topbar .tab')
+  const chats = page.getByRole('tablist', { name: 'Open chats' }).locator('.tab')
+  // What a window of its own gets from the browser, and the keys that always work.
+  for (const keys of [`${MOD}+w`, process.platform === 'darwin' ? 'Control+w' : 'Alt+w']) {
+    fs.writeFileSync(path.join(app.folder, 'Shut.md'), 'Shut me\n')
+    await page.reload()
+    await page.locator('.sidebar').getByText('Shut', { exact: true }).click()
+    await page.locator('.editor-pane:not(.behind)').getByText('Shut me').click()
+    // An empty chat would be used for the new one.
+    await ask('Hello')
+    await page.getByText('Heard: Hello').last().waitFor()
+    const [d, c] = [await docs.count(), await chats.count()]
+    await page.getByRole('button', { name: 'New chat', exact: true }).click()
+    await ask('Bye')
+    await page.getByText('Heard: Bye').last().waitFor()
+    assert.equal(await chats.count(), c + 1)
+    // A click on the words of a chat puts the cursor nowhere, but is in the chat all the same.
+    await page.getByText('Heard: Bye').last().click()
+    await page.keyboard.press(keys)
+    await page.waitForTimeout(150)
+    assert.deepEqual([await docs.count(), await chats.count()], [d, c], keys)
+    await page.locator('.editor-pane:not(.behind)').getByText('Shut me').click()
+    await page.keyboard.press(keys)
+    await page.waitForTimeout(150)
+    assert.deepEqual([await docs.count(), await chats.count()], [d - 1, c], keys)
+  }
+  await page.locator('.sidebar').getByText('Notes', { exact: true }).click()
+  await page.locator('.editor-pane:not(.behind)').getByText('The dog sat').waitFor()
 })
 
 test('the page has as much room on its left as on its right', async () => {
