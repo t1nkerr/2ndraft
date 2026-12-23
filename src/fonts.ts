@@ -20,4 +20,7 @@ export const FONTS = [
   ...(isMac ? [{ id: 'charter', name: 'Charter', family: `Charter, ${SERIF}`, size: 17 }] : []),
   { id: 'system', name: 'System', family: 'var(--ui)', size: 16 },
 ]
+/** Sizes to choose from, and how far − and + go. */
+export const SIZES = [12, 14, 15, 16, 17, 18, 20, 22, 24, 28, 32]
+export const fitSize = (n: number) => Math.max(10, Math.min(40, n))
 export const fontOf = (id: string) => FONTS.find((f) => f.id === id) ?? FONTS[0]

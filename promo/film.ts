@@ -53,7 +53,7 @@ const server = spawn(process.execPath, [path.join(ROOT, 'node_modules/tsx/dist/c
 await new Promise<void>((r) => server.stdout!.on('data', (d) => String(d).includes('running at') && r()))
 
 const browser = await chromium.launch({ channel: 'chrome' })
-const page = await browser.newPage({ viewport: { width: 1440, height: 810 }, deviceScaleFactor: 3 })
+const page = await browser.newPage({ viewport: { width: 1440, height: 810 }, deviceScaleFactor: 3, colorScheme: 'dark' })
 page.setDefaultTimeout(9000)
 await page.addInitScript('globalThis.__name = (f) => f') // the bundler wraps functions in this
 const meta: any = { shots: {} }
@@ -162,13 +162,13 @@ try {
   await page.mouse.move(700, 790)
   await shot('b-done')
   if (still) {
-    const p = await browser.newPage({ viewport: { width: 1360, height: 820 }, deviceScaleFactor: 2 })
+    const p = await browser.newPage({ viewport: { width: 1360, height: 820 }, deviceScaleFactor: 2, colorScheme: 'dark' })
     await p.goto(`http://localhost:${PORT}`)
     await p.getByText('Field guide', { exact: true }).first().click()
     await p.locator('.marker-yes').first().waitFor()
     await p.mouse.move(600, 800)
     await p.waitForTimeout(600)
-    await p.screenshot({ path: path.join(ROOT, 'docs/screenshot.png'), animations: 'disabled' })
+    await p.screenshot({ path: path.join(ROOT, 'promo/screenshot.png'), animations: 'disabled' })
     throw 'done'
   }
   const click = async (sel: string, i = 0) => {

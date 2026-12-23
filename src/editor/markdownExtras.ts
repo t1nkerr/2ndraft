@@ -194,11 +194,14 @@ export function tableMarkdown(state: any, node: PMNode) {
     state.write('| ')
     row.forEach((cell, _p, j) => {
       if (j) state.write(' | ')
+      const start = state.out.length
       cell.forEach((block, _q, k) => {
         if (k) state.write('<br>')
         if (block.inlineContent && block.childCount) state.renderInline(block)
         else if (!block.inlineContent) state.write(escapeText(block.textContent.replace(/\s+/g, ' '), false))
       })
+      // Written as it is, it would start another cell.
+      state.out = state.out.slice(0, start) + state.out.slice(start).replace(/\|/g, '\\|')
     })
     state.write(' |')
     state.ensureNewLine()

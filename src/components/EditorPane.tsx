@@ -8,6 +8,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { EditorContent, useEditor, type Editor } from '@tiptap/react'
 import { TextSelection, type EditorState, type Transaction } from '@tiptap/pm/state'
 import {
+  Minus,
   Bold,
   Italic,
   Strikethrough,
@@ -17,8 +18,7 @@ import {
   ListChecks,
   Quote,
   SquareCode,
-  Link2,
-  Table as TableIcon,
+  Link2, 
   Superscript,
   MessageSquarePlus,
   PenLine,
@@ -47,7 +47,8 @@ import { FindBar } from './FindBar'
 import { Margin, Resolved, type MarginItem } from './Margin'
 import { Menu } from './Menu'
 import { Picker } from './Picker'
-import { FONTS, fontOf } from '../fonts'
+import { TableButton, TableHandles } from './TableTools'
+import { FONTS, SIZES, fitSize, fontOf } from '../fonts'
 
 const TRACK = ['insertion', 'deletion', 'modification']
 
@@ -117,7 +118,7 @@ const STYLES = [{ id: 'p', name: 'Body' }, ...[1, 2, 3, 4].map((n) => ({ id: `h$
 /** Room for the arrow. */
 const ARROW = 30
 
-function Toolbar({ editor, font, setFont, onComment, onLink }: { editor: Editor; font: string; setFont: (id: string) => void; onComment: () => void; onLink: () => void }) {
+function Toolbar({ editor, font, setFont, size, setSize, onComment, onLink }: { editor: Editor; font: string; setFont: (id: string) => void; size: number; setSize: (size: number) => void; onComment: () => void; onLink: () => void }) {
   const c = () => editor.chain().focus()
   const level = editor.isActive('heading') ? editor.getAttributes('heading').level : 0
   const block = level ? `h${level}` : 'p'
@@ -140,6 +141,17 @@ function Toolbar({ editor, font, setFont, onComment, onLink }: { editor: Editor;
     <Picker key="Font" className="font-select" label="Font" title="Font for reading and writing. Not saved in the file." value={fontOf(font).id} choices={FONTS.map((f) => ({ id: f.id, name: f.name, font: f.family }))} onPick={setFont}>
       <span className="pill-value">{fontOf(font).name}</span>
     </Picker>,
+    <span key="Text size" className="size-tool">
+      <ToolbarButton title={withKeys('Smaller text', 'smaller')} disabled={fitSize(size - 1) === size} onClick={() => setSize(fitSize(size - 1))}>
+        <Minus size={13} />
+      </ToolbarButton>
+      <Picker className="size-select" label="Text size" title="Text size for reading and writing. Not saved in the file." value={String(size)} choices={(SIZES.includes(size) ? SIZES : [...SIZES, size].sort((a, b) => a - b)).map((n) => ({ id: String(n), name: String(n) }))} onPick={(v) => setSize(Number(v))}>
+        {size}
+      </Picker>
+      <ToolbarButton title={withKeys('Larger text', 'larger')} disabled={fitSize(size + 1) === size} onClick={() => setSize(fitSize(size + 1))}>
+        <Plus size={13} />
+      </ToolbarButton>
+    </span>,
     <Picker
       key="Text style"
       className="block-select"
@@ -180,17 +192,15 @@ function Toolbar({ editor, font, setFont, onComment, onLink }: { editor: Editor;
     <ToolbarButton key="Checklist" title={withKeys('Checklist', 'checklist')} active={editor.isActive('taskList')} onClick={() => c().toggleTaskList().run()}>
       <ListChecks size={I} />
     </ToolbarButton>,
+    <TableButton key="Table" editor={editor} onDone={() => setMore(false)} />,
+    <ToolbarButton key="Footnote" title={withKeys('Footnote', 'footnote')} onClick={() => insertFootnote(editor)}>
+      <Superscript size={I} />
+    </ToolbarButton>,
     <ToolbarButton key="Quote" title={withKeys('Quote', 'quote')} active={editor.isActive('blockquote')} onClick={() => c().toggleBlockquote().run()}>
       <Quote size={I} />
     </ToolbarButton>,
     <ToolbarButton key="Code block" title="Code block" active={editor.isActive('codeBlock')} onClick={() => c().toggleCodeBlock().run()}>
       <SquareCode size={I} />
-    </ToolbarButton>,
-    <ToolbarButton key="Table" title="Table" onClick={() => c().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()}>
-      <TableIcon size={I} />
-    </ToolbarButton>,
-    <ToolbarButton key="Footnote" title={withKeys('Footnote', 'footnote')} onClick={() => insertFootnote(editor)}>
-      <Superscript size={I} />
     </ToolbarButton>,
     null,
     <ToolbarButton key="Comment" title={withKeys('Comment', 'comment')} disabled={editor.state.selection.empty} onClick={away(onComment)}>
@@ -327,6 +337,8 @@ interface Props {
   setUserMode: (m: EditMode) => void
   font: string
   setFont: (id: string) => void
+  size: number
+  setSize: (size: number) => void
   onSettings: (at: SettingsAt) => void
   onUseChat: () => void
   onError: (message: string) => void
@@ -354,7 +366,7 @@ export function resolveInFolder(docPath: string, target: string): string | null 
   return parts.join('/')
 }
 
-export const EditorPane = memo(function EditorPane({ session, doc: file, active, userMode, setUserMode, font, setFont, onSettings, onUseChat, onError, menu }: Props) {
+export const EditorPane = memo(function EditorPane({ session, doc: file, active, userMode, setUserMode, font, setFont, size, setSize, onSettings, onUseChat, onError, menu }: Props) {
   useSettings()
   const snap = useDoc(file)
   const canvasRef = useRef<HTMLDivElement>(null)
@@ -721,7 +733,7 @@ export const EditorPane = memo(function EditorPane({ session, doc: file, active,
   return (
     <div className={`editor-pane ${active ? '' : 'behind'}`} aria-hidden={!active}>
       <div className="docbar">
-        <Toolbar editor={editor} font={font} setFont={setFont} onComment={startComment} onLink={openLink} />
+        <Toolbar editor={editor} font={font} setFont={setFont} size={size} setSize={setSize} onComment={startComment} onLink={openLink} />
         <span className="spacer" />
         {resolved.length > 0 && <Resolved threads={resolved} onReopen={(id) => file.reopenComment(id)} />}
         {suggestions.length > 0 && <Review doc={file} suggestions={suggestions} />}
@@ -763,6 +775,7 @@ export const EditorPane = memo(function EditorPane({ session, doc: file, active,
             </div>
           </div>
 
+          <TableHandles editor={editor} canvas={canvasRef} />
           <Margin
             items={items}
             activeKey={activeKey}

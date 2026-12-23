@@ -189,7 +189,11 @@ test('quick prompts are made, changed and moved in the settings', async () => {
   await pane.getByRole('button', { name: 'Add a quick prompt' }).click()
   await close()
   assert.deepEqual(await pane.locator('.ask-chips button').allInnerTexts(), ['Critique', 'Unslop', 'Fix grammar', 'Shorten', ''])
+  // The box has the cursor back a frame after the settings are gone.
+  await pane.locator('.ask-row input:focus').waitFor()
   await page.keyboard.press('Escape')
+  // The document takes the cursor back a frame later. What is typed before that would land in it.
+  await pane.locator('.prose:focus').waitFor()
 })
 
 test('prompts for the whole document are behind the lightning bolt, a slash and their keys', async () => {
@@ -267,15 +271,127 @@ test('tools that do not fit wait behind an arrow', async () => {
   await page.setViewportSize(size)
 })
 
+test('the toolbar stays put when the cursor goes from a heading to the text', async () => {
+  const pane = page.locator('.editor-pane:not(.behind)')
+  const bold = pane.locator('.toolbar').getByRole('button', { name: /^Bold/ })
+  const style = pane.locator('.toolbar').getByRole('button', { name: 'Text style', exact: true })
+  const at: Record<string, number> = {}
+  const note = async () => (at[(await style.innerText()).trim()] = (await bold.boundingBox())!.x)
+  await pane.locator('.prose p').first().click()
+  await page.waitForTimeout(100)
+  await note()
+  for (let i = 0; i < 12; i++) await page.keyboard.press('ArrowUp')
+  await page.waitForTimeout(100)
+  await note()
+  assert.deepEqual(Object.keys(at).sort(), ['Body', 'Heading 1'])
+  assert.equal(at.Body, at['Heading 1'])
+})
+
 test('the font is picked in the toolbar and kept', async () => {
   const family = () => page.locator('.editor-pane:not(.behind) .prose').evaluate((el) => getComputedStyle(el).fontFamily)
   assert.match(await family(), /^Calibri, Carlito/)
   await page.getByRole('button', { name: 'Font', exact: true }).click()
   await page.getByRole('option', { name: 'Georgia' }).click()
   assert.match(await family(), /^Georgia/)
+  // The size: by a step, from the list, with the keys; it stays when the font changes, and is kept.
+  const size = () => page.locator('.editor-pane:not(.behind) .prose').evaluate((el) => getComputedStyle(el).fontSize)
+  const bar = page.locator('.editor-pane:not(.behind) .toolbar')
+  assert.equal(await size(), '17px')
+  await bar.getByRole('button', { name: 'Larger text' }).click()
+  assert.equal(await size(), '18px')
+  await bar.getByRole('button', { name: 'Text size', exact: true }).click()
+  await page.getByRole('option', { name: '24', exact: true }).click()
+  assert.equal(await size(), '24px')
+  await page.keyboard.press(`${MOD}+Shift+Comma`)
+  assert.equal(await size(), '23px')
+  await bar.getByRole('button', { name: 'Font', exact: true }).click()
+  await page.getByRole('option', { name: 'Arial' }).click()
+  assert.equal(await size(), '23px')
+  await bar.getByRole('button', { name: 'Font', exact: true }).click()
+  await page.getByRole('option', { name: 'Georgia' }).click()
   await page.reload()
   await page.locator('.editor-pane:not(.behind)').getByText('The cat sat').waitFor()
   assert.match(await family(), /^Georgia/)
+  assert.equal(await size(), '23px')
+  await bar.getByRole('button', { name: 'Text size', exact: true }).click()
+  await page.getByRole('option', { name: '17', exact: true }).click()
+})
+
+test('a table is made, changed by its menus and handles, and suggested changes to it can be taken back', async () => {
+  fs.writeFileSync(path.join(app.folder, 'Birds.md'), 'Hello\n')
+  await page.reload()
+  await page.getByText('Birds', { exact: true }).first().click()
+  const pane = page.locator('.editor-pane:not(.behind)')
+  const cell = (text: string) => pane.locator('td, th').filter({ hasText: text }).first()
+  const menu = page.getByRole('menu', { name: 'Table' })
+  const act = async (text: string, name: string) => {
+    await cell(text).click({ button: 'right' })
+    await menu.getByRole('menuitem', { name }).click()
+  }
+  const drag = async (from: { x: number; y: number }, to: { x: number; y: number }) => {
+    await page.mouse.move(from.x, from.y)
+    await page.mouse.down()
+    await page.mouse.move((from.x + to.x) / 2, (from.y + to.y) / 2, { steps: 3 })
+    await page.mouse.move(to.x, to.y, { steps: 3 })
+    await page.mouse.up()
+  }
+  const middle = async (l: import('playwright-core').Locator) => {
+    const b = (await l.boundingBox())!
+    return { x: b.x + b.width / 2, y: b.y + b.height / 2 }
+  }
+  const saved = (rows: string) => onDisk('Birds.md', (s) => s === `Hello\n\n${rows}\n`)
+  // Its size is picked on a grid; the button may be behind the arrow.
+  await pane.getByText('Hello').click()
+  await page.keyboard.press('End')
+  if (await pane.locator('.tool-more').count()) await pane.getByRole('button', { name: 'More tools' }).click()
+  await pane.locator('.toolbar :not([inert]) > [aria-label=Table], .tool-pop [aria-label=Table]').last().click()
+  await page.getByRole('menuitem', { name: '2 × 3', exact: true }).click()
+  for (const word of ['Bird', 'Home', 'Dove', 'cliff', 'Swift', 'a|b']) {
+    await page.keyboard.type(word)
+    if (word !== 'a|b') await page.keyboard.press('Tab')
+  }
+  const first = '| Bird | Home |\n| --- | --- |\n| Dove | cliff |\n| Swift | a\\|b |'
+  await saved(first)
+  // While suggesting, each is one change, and all of it can be taken back.
+  await pane.locator('.mode-pick').click()
+  await page.getByRole('option', { name: /Suggesting/ }).click()
+  await act('Dove', 'Insert column right')
+  await page.keyboard.type('fast')
+  await act('Dove', 'Delete row')
+  await act('Swift', 'Insert row below')
+  await page.keyboard.type('Rook')
+  await saved('| Bird |  | Home |\n| --- | --- | --- |\n| Swift |  | a\\|b |\n| Rook |  |  |')
+  assert.equal(await pane.locator('.docbar .count').innerText(), '3')
+  await pane.locator('.review-button').click()
+  await page.getByRole('button', { name: 'Reject all' }).first().click()
+  await saved(first)
+  await pane.locator('.mode-pick').click()
+  await page.getByRole('option', { name: /^Editing/ }).click()
+  // A row and a column are moved by their handles.
+  await cell('Swift').hover()
+  await drag(await middle(pane.getByRole('button', { name: 'Row', exact: true })), await middle(cell('Bird')))
+  await cell('Home').hover()
+  await drag(await middle(pane.getByRole('button', { name: 'Column', exact: true })), { ...(await middle(cell('Bird'))), x: (await cell('Bird').boundingBox())!.x })
+  await cell('Bird').click({ button: 'right' })
+  await menu.getByRole('menuitemradio', { name: 'Align right' }).click()
+  await saved('| Home | Bird |\n| --- | ---: |\n| a\\|b | Swift |\n| cliff | Dove |')
+  // A border is dragged. The file does not say so, but it stays.
+  const width = async () => Math.round((await cell('Home').boundingBox())!.width)
+  const before = await width()
+  await cell('Home').hover()
+  const border = await middle(pane.locator('.table-border'))
+  await drag(border, { ...border, x: border.x - 80 })
+  const after = await width()
+  assert.ok(Math.abs(before - 80 - after) < 5, `${before} → ${after}`)
+  await page.waitForTimeout(800)
+  await page.reload()
+  await cell('Home').waitFor()
+  assert.ok(Math.abs((await width()) - after) < 3)
+  // And it can go.
+  await act('Home', 'Delete table')
+  await onDisk('Birds.md', (s) => s === 'Hello\n')
+  await page.getByText('Notes', { exact: true }).first().click()
+  await pane.getByText('The cat sat').waitFor()
 })
 
 test('an agent suggests a change, and one click accepts it', async () => {

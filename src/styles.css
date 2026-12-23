@@ -770,7 +770,7 @@ kbd {
   background: var(--panel);
   border: 1px solid var(--line-2);
   overflow-x: auto;
-  font: 13px/1.6 var(--mono);
+  font: calc(var(--doc-size) * 0.72)/1.6 var(--mono);
 }
 .prose pre code {
   padding: 0;
@@ -811,6 +811,94 @@ kbd {
 .prose th {
   background: var(--panel);
   font-weight: 620;
+}
+.prose table {
+  max-width: 100%;
+}
+.prose :is(td, th) {
+  overflow-wrap: anywhere;
+}
+.table-tools > * {
+  position: absolute;
+  z-index: 6;
+}
+.table-grip {
+  display: grid;
+  place-items: center;
+  border-radius: 5px;
+  color: var(--ink-3);
+  background: var(--page);
+  border: 1px solid var(--line);
+  cursor: grab;
+  touch-action: none;
+}
+.table-grip:hover,
+.table-grip:active {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.table-border {
+  width: 7px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.table-border:hover {
+  background: linear-gradient(90deg, transparent 2px, var(--accent) 2px 4px, transparent 4px);
+}
+.table-tools > .table-lit {
+  z-index: 5;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.table-tools > .table-drop {
+  z-index: 7;
+  pointer-events: none;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.menu.table-menu {
+  min-width: 170px;
+}
+.menu.table-menu button:disabled {
+  opacity: 0.4;
+}
+.table-align {
+  display: flex;
+  gap: 2px;
+}
+.menu .table-align button {
+  flex: 1;
+  justify-content: center;
+}
+.menu .table-align button.on {
+  background: var(--accent-soft);
+}
+.menu .table-align button.on svg {
+  color: var(--accent);
+}
+.table-size {
+  display: grid;
+  gap: 2px;
+  padding: 3px;
+}
+.menu.table-menu .table-size button {
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  padding: 0;
+  gap: 0;
+  border-radius: 3px;
+  border: 1px solid var(--line);
+}
+.menu .table-size button.on {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.table-menu p {
+  margin: 3px 0 2px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--ink-3);
 }
 .prose td p,
 .prose th p {
@@ -919,6 +1007,24 @@ kbd {
 .prose ins.track:has(> li),
 .prose del.track:has(> li) {
   display: contents;
+}
+/* Around a row or a cell nothing can be drawn: the cells show it. */
+.prose :is(ins, del, span).track:has(> :is(tr, td, th)) {
+  display: contents;
+}
+.prose ins.track > :is(td, th),
+.prose ins.track > tr > * {
+  color: var(--a);
+  background: var(--a-bg);
+}
+.prose del.track > :is(td, th),
+.prose del.track > tr > * {
+  color: var(--ink-3);
+  text-decoration: line-through 1px var(--a);
+  background: color-mix(in srgb, var(--a) 7%, transparent);
+}
+.prose span.track > :is(td, th) {
+  background: var(--a-bg);
 }
 .prose ins.track > li {
   color: var(--a);
@@ -2502,7 +2608,7 @@ kbd {
 
 @container (max-width: 640px) {
   .prose h1 {
-    font-size: 29px;
+    font-size: 1.6em;
   }
 }
 
@@ -2859,8 +2965,29 @@ kbd {
   font-size: 13px;
   font-weight: 500;
 }
+/* Not as wide as the word in it, or the tools after it would move with the cursor. */
 .block-select {
   width: 94px;
+}
+.size-tool {
+  display: flex;
+  align-items: center;
+}
+.size-tool .tool {
+  width: 22px;
+}
+.size-select {
+  justify-content: center;
+  width: 28px;
+  height: 24px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.size-select > svg {
+  display: none;
 }
 .block-select .pill-value,
 .font-select .pill-value {

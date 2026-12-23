@@ -17,7 +17,7 @@ import { SettingsWindow, type SettingsAt } from './components/Settings'
 import { Sidebar, type WorkspaceState } from './components/Sidebar'
 import { FolderPicker } from './components/FolderPicker'
 import { api } from './api'
-import { FONTS, fontOf } from './fonts'
+import { FONTS, fitSize, fontOf } from './fonts'
 
 const session = new Session()
 ;(window as any).__2ndraft = { session, doc: docApi }
@@ -94,6 +94,9 @@ export default function App() {
   const [chatWidth, setChatWidth] = useStored('chatWidth', 420)
   const [theme, setTheme] = useStored<'light' | 'dark'>('theme', matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
   const [font, setFont] = useStored('typeface', FONTS[0].id)
+  /** The user's own text size; until there is one, each font has its usual. */
+  const [ownSize, setSize] = useStored<number | null>('textSize', null)
+  const size = ownSize ?? fontOf(font).size
   const [userMode, setUserMode] = useStored<EditMode>('userMode', 'direct')
   const [models, setModels] = useStored<Partial<Record<AgentId, string>>>('models', {})
   const [efforts, setEfforts] = useStored<Partial<Record<AgentId, string>>>('efforts', {})
@@ -113,10 +116,20 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
-    const { family, size } = fontOf(font)
-    document.documentElement.style.setProperty('--doc-font', family)
+    document.documentElement.style.setProperty('--doc-font', fontOf(font).family)
     document.documentElement.style.setProperty('--doc-size', `${size}px`)
-  }, [theme, font])
+  }, [theme, font, size])
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const step = { Period: 1, Comma: -1 }[e.code]
+      if (!step || !mod(e) || !e.shiftKey || e.altKey) return
+      e.preventDefault()
+      setSize(fitSize(size + step))
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [size, setSize])
 
   const folder = ws?.workspaceName
   useEffect(() => {
@@ -394,7 +407,7 @@ export default function App() {
           <div className="panes">
             {/* In the order they were first shown, not that of the tabs: moving an editor in the page loses its scroll position. */}
             {[...awake].map((d) => (
-              <EditorPane key={d.path} session={session} doc={d} active={d === doc} userMode={userMode} setUserMode={setUserMode} font={font} setFont={setFont} onSettings={setSetting} onUseChat={useChat} onError={notify} menu={docMenu} />
+              <EditorPane key={d.path} session={session} doc={d} active={d === doc} userMode={userMode} setUserMode={setUserMode} font={font} setFont={setFont} size={size} setSize={setSize} onSettings={setSetting} onUseChat={useChat} onError={notify} menu={docMenu} />
             ))}
           </div>
         </main>

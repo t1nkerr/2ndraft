@@ -128,6 +128,8 @@ export interface Suggestion extends SuggestionInfo {
   ts: number
 }
 
+const BLOCK_NAMES: Record<string, string> = { tableRow: 'row', tableCell: 'cell', tableHeader: 'cell', horizontalRule: 'line' }
+
 const FORMAT_NAMES: Record<string, string> = {
   bold: 'bold',
   italic: 'italic',
@@ -159,7 +161,7 @@ export function collectSuggestions(doc: PMNode): Suggestion[] {
         else s.fmt.push(FORMAT_NAMES[newValue?.type] || newValue?.type || 'formatting')
         continue
       }
-      let text = node.isText ? node.text!.replace(ZWSP, '') : node.isInline ? `[${node.type.name}]` : node.textContent || `[${node.type.name}]`
+      let text = node.isText ? node.text!.replace(ZWSP, '') : node.isInline ? `[${node.type.name}]` : node.textContent || `[${BLOCK_NAMES[node.type.name] ?? node.type.name}]`
       if (!node.isInline) {
         blockLevel = true
         text = (name === 'insertion' ? s.inserted : s.deleted) ? '\n' + text : text

@@ -2,7 +2,7 @@
 
 `2ndraft.mp4`: 58 seconds, 1920×1080, 60 fps. Needs Chrome, ffmpeg, and GarageBand's Apple Loops (Disco Funk, Vintage Breaks). From the project folder, after `npm run build`:
 
-    npx tsx promo/film.ts      # drives the real app and photographs each state; with --still, only docs/screenshot.png
+    npx tsx promo/film.ts      # drives the real app and photographs each state; with --still, only promo/screenshot.png
     node promo/sound.js        # makes the music and sounds
     npx tsx promo/render.ts    # draws every frame and writes the video
 

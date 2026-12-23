@@ -54,13 +54,16 @@ function segments(block: PMNode): Segment[] {
   return out
 }
 
+/** A column's width is not in the Markdown, so it is no difference. */
+const attrsKey = (node: PMNode) => JSON.stringify(node.attrs, (k, v) => (k === 'colwidth' ? undefined : v))
+
 const keyCache = new WeakMap<PMNode, string>()
 
 /** Identity of a node's content, ignoring annotations. */
 export function nodeKey(node: PMNode): string {
   let key = keyCache.get(node)
   if (key !== undefined) return key
-  key = node.type.name + JSON.stringify(node.attrs) + '['
+  key = node.type.name + attrsKey(node) + '['
   if (node.inlineContent) {
     for (const s of segments(node)) key += s.text !== null ? `${JSON.stringify(s.text)}{${s.mk}}` : nodeKey(s.node) + `{${s.mk}}`
   } else {
@@ -114,7 +117,7 @@ function sameShape(a: PMNode, b: PMNode): boolean {
 
 /** 0 = unrelated, 1 = same words. Only nodes of the same kind are comparable. */
 function similarity(a: PMNode, b: PMNode): number {
-  if (a.type !== b.type || JSON.stringify(a.attrs) !== JSON.stringify(b.attrs)) return 0
+  if (a.type !== b.type || attrsKey(a) !== attrsKey(b)) return 0
   if (a.isLeaf || a.isAtom) return 0
   // A table is only edited in place when its grid is unchanged.
   if (a.type.name === 'table' && !sameShape(a, b)) return 0

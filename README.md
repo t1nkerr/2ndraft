@@ -4,7 +4,7 @@ If you hate Word and Google Docs, and you are tired of writing prose inside a co
 
 2ndraft is a local writing app for plain Markdown files. Your CLI agents sit beside the page and edit your drafts with tracked changes and comments, so you can accept or reject every change yourself. Everything stays on your machine: a small Node server reads your folder and runs the agents you already have signed in.
 
-![A document with suggested changes, beside a chat with an agent](docs/screenshot.png)
+![A document with suggested changes, beside a chat with an agent](promo/screenshot.png)
 
 [Watch the video](promo/2ndraft.mp4) (1 minute)
 

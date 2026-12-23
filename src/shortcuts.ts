@@ -32,6 +32,8 @@ const SHORTCUTS: { name: string; rows: Action[] }[] = [
       text('underline', 'Underline', '⌘U'),
       text('strike', 'Strikethrough', '⇧⌘S'),
       text('code', 'Inline code', '⌘E'),
+      app('larger', 'Larger text', '⇧⌘.'),
+      app('smaller', 'Smaller text', '⇧⌘,'),
       text('clear', 'Clear formatting', '⌘\\'),
       text('link', 'Link', '⌘K'),
       text('open-link', 'Open link', '⌥↩'),
