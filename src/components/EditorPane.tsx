@@ -1,0 +1,852 @@
+import { keys } from '../keys'
+import { agentName, isAgent } from '../../shared/agents'
+import { MENTION, useDoc, useSession, type Doc, type Session } from '../session'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { EditorContent, useEditor, type Editor } from '@tiptap/react'
+import { TextSelection, type EditorState, type Transaction } from '@tiptap/pm/state'
+import {
+  Bold,
+  Italic,
+  Strikethrough,
+  Code,
+  List,
+  ListOrdered,
+  ListChecks,
+  Quote,
+  SquareCode,
+  Link2,
+  Table as TableIcon,
+  Minus,
+  Superscript,
+  MessageSquarePlus,
+  PenLine,
+  Undo2,
+  Redo2,
+  ArrowUp,
+  Check,
+  X,
+  ExternalLink,
+  Pencil,
+  Unlink,
+  ChevronDown,
+  ChevronUp,
+  PencilLine,
+  GitPullRequestDraft,
+} from 'lucide-react'
+import { imagesIn, pastedImages } from '../images'
+import type { EditMode, SelectionContext } from '../../shared/types'
+import { TRACK_META, buildExtensions, type TrackingStorage } from '../editor/extensions'
+import { insertFootnote } from '../editor/markdownExtras'
+import { collectSuggestions, setFocus, type Suggestion } from '../editor/doc'
+import { commentPlaces } from '../editor/comments'
+import { endFind, findNext, found } from '../editor/find'
+import { FindBar } from './FindBar'
+import { Margin, Resolved, type MarginItem } from './Margin'
+import { Menu } from './Menu'
+import { Picker } from './Picker'
+
+const TRACK = ['insertion', 'deletion', 'modification']
+
+function useTick(editor: Editor | null) {
+  const [, setTick] = useState(0)
+  useEffect(() => {
+    if (!editor) return
+    let raf = 0
+    const bump = () => {
+      cancelAnimationFrame(raf)
+      raf = requestAnimationFrame(() => setTick((n) => n + 1))
+    }
+    editor.on('transaction', bump)
+    editor.on('focus', bump)
+    editor.on('blur', bump)
+    window.addEventListener('resize', bump)
+    return () => {
+      cancelAnimationFrame(raf)
+      editor.off('transaction', bump)
+      editor.off('focus', bump)
+      editor.off('blur', bump)
+      window.removeEventListener('resize', bump)
+    }
+  }, [editor])
+}
+
+/** The keys of the suggestions and comments the cursor is in or beside. */
+function keysAtCursor(state: EditorState): Set<string> {
+  const { $from } = state.selection
+  const marks = [...$from.marks(), ...($from.nodeAfter?.marks ?? []), ...($from.nodeBefore?.marks ?? [])]
+  for (let d = $from.depth; d > 0; d--) marks.push(...$from.node(d).marks)
+  return new Set(marks.flatMap((m) => (TRACK.includes(m.type.name) ? ['s:' + m.attrs.id] : m.type.name === 'comment' ? ['c:' + m.attrs.id] : [])))
+}
+
+export function selectionContext(editor: Editor): SelectionContext {
+  const { from, to, empty, $from } = editor.state.selection
+  return {
+    text: empty ? '' : editor.state.doc.textBetween(from, to, '\n\n').replace(/​/g, ''),
+    block: $from.parent.isTextblock ? $from.parent.textContent.replace(/​/g, '') : '',
+  }
+}
+
+export function countWords(text: string): number {
+  const cjk = text.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu)?.length ?? 0
+  const words = text.replace(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu, ' ').match(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu)?.length ?? 0
+  return cjk + words
+}
+
+const QUICK_ASKS = [
+  { label: 'Unslop', text: 'Unslop this.' },
+  { label: 'Shorten', text: 'Make this tighter without losing the point.' },
+  { label: 'Fix grammar', text: 'Fix grammar, spelling and punctuation only. Change nothing else.' },
+  { label: 'Critique', text: 'What is weak about this passage? Tell me in the chat, do not edit.' },
+]
+
+function ToolbarButton(p: { title: string; active?: boolean; disabled?: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      className={`tool ${p.active ? 'on' : ''}`}
+      title={p.title}
+      aria-label={p.title}
+      aria-pressed={p.active}
+      disabled={p.disabled}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={p.onClick}
+    >
+      {p.children}
+    </button>
+  )
+}
+
+const STYLES = [
+  { id: 'p', name: 'Body' },
+  { id: 'h1', name: 'Title' },
+  { id: 'h2', name: 'Heading' },
+  { id: 'h3', name: 'Subheading' },
+]
+
+function Toolbar({ editor, onComment, onLink }: { editor: Editor; onComment: () => void; onLink: () => void }) {
+  const c = () => editor.chain().focus()
+  const block = editor.isActive('heading', { level: 1 })
+    ? 'h1'
+    : editor.isActive('heading', { level: 2 })
+      ? 'h2'
+      : editor.isActive('heading', { level: 3 })
+        ? 'h3'
+        : 'p'
+  const I = 16
+  // When the column is too narrow for every button, the row scrolls; fade the side that has more.
+  const scroller = useRef<HTMLDivElement>(null)
+  const [edge, setEdge] = useState('')
+  useLayoutEffect(() => {
+    const el = scroller.current
+    if (!el) return
+    const measure = () =>
+      setEdge(`${el.scrollLeft > 2 ? 'more-left' : ''} ${el.scrollLeft + el.clientWidth < el.scrollWidth - 2 ? 'more-right' : ''}`.trim())
+    measure()
+    const watch = new ResizeObserver(measure)
+    watch.observe(el)
+    el.addEventListener('scroll', measure, { passive: true })
+    return () => {
+      watch.disconnect()
+      el.removeEventListener('scroll', measure)
+    }
+  }, [])
+  return (
+    <div className="toolbar" role="toolbar" aria-label="Formatting">
+      <div className={`toolbar-scroll ${edge}`} ref={scroller}>
+      <ToolbarButton title={`Undo (${keys('⌘Z')})`} disabled={!editor.can().undo()} onClick={() => c().undo().run()}>
+        <Undo2 size={I} />
+      </ToolbarButton>
+      <ToolbarButton title={`Redo (${keys('⇧⌘Z')})`} disabled={!editor.can().redo()} onClick={() => c().redo().run()}>
+        <Redo2 size={I} />
+      </ToolbarButton>
+      <span className="sep" />
+      <Picker
+        className="block-select"
+        label="Text style"
+        title="Text style"
+        value={block}
+        choices={STYLES}
+        onPick={(v) => {
+          if (v === 'p') c().setParagraph().run()
+          else c().setHeading({ level: Number(v[1]) as 1 | 2 | 3 }).run()
+        }}
+      >
+        <span className="pill-value">{STYLES.find((s) => s.id === block)?.name}</span>
+      </Picker>
+      <span className="sep" />
+      <ToolbarButton title={`Bold (${keys('⌘B')})`} active={editor.isActive('bold')} onClick={() => c().toggleBold().run()}>
+        <Bold size={I} />
+      </ToolbarButton>
+      <ToolbarButton title={`Italic (${keys('⌘I')})`} active={editor.isActive('italic')} onClick={() => c().toggleItalic().run()}>
+        <Italic size={I} />
+      </ToolbarButton>
+      <ToolbarButton title={`Strikethrough (${keys('⇧⌘S')})`} active={editor.isActive('strike')} onClick={() => c().toggleStrike().run()}>
+        <Strikethrough size={I} />
+      </ToolbarButton>
+      <ToolbarButton title={`Inline code (${keys('⌘E')})`} active={editor.isActive('code')} onClick={() => c().toggleCode().run()}>
+        <Code size={I} />
+      </ToolbarButton>
+      <ToolbarButton title={`Link (${keys('⌘K')})`} active={editor.isActive('link')} onClick={onLink}>
+        <Link2 size={I} />
+      </ToolbarButton>
+      <span className="sep" />
+      <ToolbarButton title={`Bulleted list (${keys('⇧⌘8')})`} active={editor.isActive('bulletList')} onClick={() => c().toggleBulletList().run()}>
+        <List size={I} />
+      </ToolbarButton>
+      <ToolbarButton title={`Numbered list (${keys('⇧⌘7')})`} active={editor.isActive('orderedList')} onClick={() => c().toggleOrderedList().run()}>
+        <ListOrdered size={I} />
+      </ToolbarButton>
+      <ToolbarButton title={`Checklist (${keys('⇧⌘9')})`} active={editor.isActive('taskList')} onClick={() => c().toggleTaskList().run()}>
+        <ListChecks size={I} />
+      </ToolbarButton>
+      <ToolbarButton title={`Quote (${keys('⇧⌘B')})`} active={editor.isActive('blockquote')} onClick={() => c().toggleBlockquote().run()}>
+        <Quote size={I} />
+      </ToolbarButton>
+      <ToolbarButton title="Code block" active={editor.isActive('codeBlock')} onClick={() => c().toggleCodeBlock().run()}>
+        <SquareCode size={I} />
+      </ToolbarButton>
+      <ToolbarButton title="Table" onClick={() => c().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()}>
+        <TableIcon size={I} />
+      </ToolbarButton>
+      <ToolbarButton title="Divider" onClick={() => c().setHorizontalRule().run()}>
+        <Minus size={I} />
+      </ToolbarButton>
+      <ToolbarButton title={`Footnote (${keys('⌥⌘F')})`} onClick={() => insertFootnote(editor)}>
+        <Superscript size={I} />
+      </ToolbarButton>
+      <span className="sep" />
+      <ToolbarButton title={`Comment (${keys('⌥⌘M')})`} disabled={editor.state.selection.empty} onClick={onComment}>
+        <MessageSquarePlus size={I} />
+      </ToolbarButton>
+      </div>
+    </div>
+  )
+}
+
+/** What is waiting for an answer in the document: step through it, or settle it all at once. */
+function Review({ doc, suggestions }: { doc: Doc; suggestions: Suggestion[] }) {
+  const byAgents = suggestions.filter((s) => isAgent(s.author))
+  const some = byAgents.length > 0 && byAgents.length < suggestions.length
+  /** "Claude’s" when one agent made them all, otherwise "agents’". */
+  const whose = new Set(byAgents.map((s) => s.author)).size === 1 ? `${agentName(byAgents[0].author)}’s` : 'agents’'
+  return (
+    <div className="review">
+      <button className="icon-btn" title="Previous suggestion" aria-label="Previous suggestion" onClick={() => doc.review('prev')}>
+        <ChevronUp size={15} />
+      </button>
+      <button className="icon-btn" title="Next suggestion" aria-label="Next suggestion" onClick={() => doc.review('next')}>
+        <ChevronDown size={15} />
+      </button>
+      <Menu
+        button={() => (
+          <button className="review-button" title="Suggestions waiting for you">
+            <span className="count">{suggestions.length}</span>
+            <span className="review-word">to review</span>
+            <ChevronDown size={13} />
+          </button>
+        )}
+      >
+        {(close) => {
+          const act = (action: 'accept' | 'reject', agents?: boolean) => () => {
+            doc.resolveAll(action, agents)
+            close()
+          }
+          return (
+            <>
+              <button onClick={act('accept')}>
+                <Check size={14} /> Accept all
+              </button>
+              <button onClick={act('reject')}>
+                <X size={14} /> Reject all
+              </button>
+              {some && (
+                <>
+                  <hr />
+                  <button onClick={act('accept', true)}>
+                    <Check size={14} /> Accept {whose} ({byAgents.length})
+                  </button>
+                  <button onClick={act('reject', true)}>
+                    <X size={14} /> Reject {whose} ({byAgents.length})
+                  </button>
+                </>
+              )}
+            </>
+          )
+        }}
+      </Menu>
+    </div>
+  )
+}
+
+interface Props {
+  session: Session
+  doc: Doc
+  /** Its tab is the one in front. */
+  active: boolean
+  userMode: EditMode
+  setUserMode: (m: EditMode) => void
+  onUseChat: () => void
+  onError: (message: string) => void
+  /** The document's menu, at the end of the toolbar. */
+  menu: React.ReactNode
+}
+
+const slug = (text: string) =>
+  text
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s_-]/gu, '')
+    .replace(/\s+/g, '-')
+
+/** Where a link written in the document at `docPath` leads, inside the open folder. Null when it leads out of it. */
+export function resolveInFolder(docPath: string, target: string): string | null {
+  const parts = target.startsWith('/') ? [] : docPath.split('/').slice(0, -1)
+  for (const seg of target.split('/')) {
+    if (!seg || seg === '.') continue
+    if (seg === '..') {
+      if (!parts.length) return null
+      parts.pop()
+    } else parts.push(seg)
+  }
+  return parts.join('/')
+}
+
+export const EditorPane = memo(function EditorPane({ session, doc: file, active, userMode, setUserMode, onUseChat, onError, menu }: Props) {
+  const snap = useDoc(file)
+  const canvasRef = useRef<HTMLDivElement>(null)
+  const agentId = useSession(session, (s) => s.chat?.agent ?? s.agent)
+  const busy = useSession(session, (s) => !!s.chat?.running)
+  const agent = agentName(agentId)
+  const followRef = useRef<(href: string) => void>(() => {})
+  const editorRef = useRef<Editor | null>(null)
+
+  /** Keep images beside the document and show them in it, at `pos` or at the cursor. */
+  const placeImages = (images: File[], pos?: number) => {
+    if (!images.length) return false
+    void (async () => {
+      const kept: { type: 'image'; attrs: { src: string } }[] = []
+      for (const image of images) {
+        const ext = image.type.split('/')[1]?.replace('jpeg', 'jpg') || 'png'
+        const r = await fetch(`/api/upload?doc=${encodeURIComponent(file.path)}&ext=${ext}`, { method: 'POST', body: image }).then((r) => r.json())
+        if (!r.src) throw new Error(r.error || 'The image could not be added.')
+        kept.push({ type: 'image', attrs: { src: r.src } })
+      }
+      const ed = editorRef.current
+      if (!ed) return
+      const at = pos === undefined ? ed.state.selection : Math.min(pos, ed.state.doc.content.size)
+      ed.chain().focus().insertContentAt(at, kept).run()
+    })().catch((e) => onError(e.message))
+    return true
+  }
+
+  const extensions = useMemo(() => buildExtensions(`Start writing, or press ${keys('⇧⌘K')} to have it drafted for you…`), [])
+  const editor = useEditor({
+    extensions,
+    content: '',
+    editorProps: {
+      attributes: { class: 'prose', spellcheck: 'true' },
+      // A plain click puts the cursor in a link, as in any text; ⌘-click follows it.
+      handleClick(_view, _pos, event) {
+        const a = (event.target as HTMLElement | null)?.closest?.('a[href]')
+        if (!a || !(event.metaKey || event.ctrlKey)) return false
+        followRef.current(a.getAttribute('href') || '')
+        return true
+      },
+      handlePaste: (_view, event) => placeImages(pastedImages(event.clipboardData)),
+      handleDrop(view, event) {
+        const images = imagesIn(event.dataTransfer)
+        return placeImages(images, images.length ? view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos : undefined)
+      },
+    },
+  })
+  editorRef.current = editor
+  useTick(editor)
+
+  followRef.current = (href: string) => {
+    href = href.trim()
+    if (!href) return
+    if (href.startsWith('#')) {
+      const want = slug(decodeURIComponent(href.slice(1)))
+      const heading = Array.from(editor?.view.dom.querySelectorAll('h1,h2,h3,h4,h5,h6') ?? []).find((h) => slug(h.textContent || '') === want)
+      if (heading) heading.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      else onError('This document has no heading for that link.')
+      return
+    }
+    if (/^[a-z][a-z0-9+.-]*:/i.test(href)) {
+      if (/^(https?|mailto|tel):/i.test(href)) window.open(href, '_blank', 'noopener,noreferrer')
+      else onError('2ndraft does not open this kind of link.')
+      return
+    }
+    // Anything else is a file beside this document.
+    let target = href.split(/[?#]/)[0]
+    try {
+      target = decodeURIComponent(target)
+    } catch {}
+    const rel = resolveInFolder(file.path, target)
+    if (!rel) return onError('This link leads outside the open folder.')
+    const url = '/ws-file/' + rel.split('/').map(encodeURIComponent).join('/')
+    fetch(url, { method: 'HEAD' })
+      .then((r) => {
+        if (!r.ok) onError(`“${rel}” is not in this folder.`)
+        else if (/\.(md|markdown|mdx)$/i.test(rel)) session.openDoc(rel)
+        else window.open(url, '_blank', 'noopener')
+      })
+      .catch(() => onError('Could not open the link.'))
+  }
+
+  const [draft, setDraft] = useState<{ from: number; to: number } | null>(null)
+  const [ask, setAsk] = useState<{ from: number; to: number } | null>(null)
+  const [askText, setAskText] = useState('')
+  const [linkEdit, setLinkEdit] = useState<string | null>(null)
+  const [mouseDown, setMouseDown] = useState(false)
+  /** The card the user turned to, for as long as they do not move on in the text. */
+  const [picked, setPicked] = useState<string | null>(null)
+  const [finding, setFinding] = useState<{ rev: number; initial: string } | null>(null)
+
+  useEffect(() => {
+    if (!editor) return
+    // What a box was opened on moves when the text around it changes, as when an agent is writing.
+    const follow = ({ transaction: tr }: { transaction: Transaction }) => {
+      if (!tr.docChanged) return
+      const move = (r: { from: number; to: number } | null) => {
+        if (!r) return r
+        const from = tr.mapping.map(r.from, 1)
+        return { from, to: Math.max(from, tr.mapping.map(r.to, -1)) }
+      }
+      setDraft(move)
+      setAsk(move)
+    }
+    // The user went elsewhere in the text. An agent's edit can shift the cursor too, but that is no reason to put a card away.
+    const moveOn = ({ transaction: tr }: { transaction: Transaction }) => {
+      if (editor.isFocused && !tr.getMeta(TRACK_META)) setPicked(null)
+    }
+    editor.on('transaction', follow)
+    editor.on('selectionUpdate', moveOn)
+    return () => {
+      editor.off('transaction', follow)
+      editor.off('selectionUpdate', moveOn)
+    }
+  }, [editor])
+
+  useEffect(() => {
+    if (!editor) return
+    file.onReview = (id) => setPicked('s:' + id)
+    file.onFind = (step) => {
+      if (step && found(editor).query) return findNext(editor, step)
+      const { from, to } = editor.state.selection
+      const chosen = editor.state.doc.textBetween(from, to, '\n')
+      setFinding((f) => ({ rev: (f?.rev ?? 0) + 1, initial: chosen.length < 100 && !chosen.includes('\n') ? chosen.trim() : '' }))
+    }
+    return () => {
+      file.onFind = () => {}
+      file.onReview = () => {}
+    }
+  }, [editor, file])
+
+  // The ask and link boxes go away as soon as the user turns to anything else, by mouse or by keyboard.
+  const boxOpen = !!ask || linkEdit !== null
+  useEffect(() => {
+    if (!boxOpen) return
+    const close = () => {
+      setAsk(null)
+      setLinkEdit(null)
+    }
+    if (!active) return close()
+    const onAway = (e: Event) => {
+      if (!(e.target as Element | null)?.closest?.('.ask-pop, .bubble-link')) close()
+    }
+    document.addEventListener('mousedown', onAway, true)
+    document.addEventListener('focusin', onAway, true)
+    return () => {
+      document.removeEventListener('mousedown', onAway, true)
+      document.removeEventListener('focusin', onAway, true)
+    }
+  }, [boxOpen, active])
+
+  useEffect(() => {
+    if (!editor) return
+    file.attach(editor)
+    return () => file.detach()
+  }, [editor, file])
+
+  const startComment = useCallback(() => {
+    if (!editor) return
+    const { from, to, empty } = editor.state.selection
+    if (empty) return
+    setAsk(null)
+    setDraft({ from, to })
+  }, [editor])
+
+  const startAsk = useCallback(() => {
+    if (!editor) return
+    const { from, to } = editor.state.selection
+    setDraft(null)
+    setAsk({ from, to })
+  }, [editor])
+
+  useEffect(() => {
+    if (!editor) return
+    const storage = (editor.storage as any).tracking as TrackingStorage
+    storage.mode = userMode
+    storage.onAskAI = startAsk
+    storage.onComment = startComment
+    storage.onToggleMode = () => setUserMode(userMode === 'suggest' ? 'direct' : 'suggest')
+    storage.onLink = () => setLinkEdit(editor.getAttributes('link').href || '')
+    storage.onOpenLink = () => {
+      const href = editor.getAttributes('link').href
+      if (href) followRef.current(href)
+      return !!href
+    }
+  }, [editor, userMode, startAsk, startComment, setUserMode])
+
+  const doc = editor?.state.doc
+  const suggestions = useMemo(() => (doc ? collectSuggestions(doc) : []), [doc])
+  const places = editor ? commentPlaces(editor.state) : null
+
+  const items = ((): MarginItem[] => {
+    const out: MarginItem[] = suggestions.map((s) => ({ key: 's:' + s.id, kind: 'suggestion', pos: s.from, end: s.to, suggestion: s }))
+    for (const t of snap.comments) {
+      const r = places?.get(t.id)
+      if (!t.resolved) out.push({ key: 'c:' + t.id, kind: 'comment', pos: r?.from ?? 0, end: r?.to ?? 0, thread: t, gone: !r || r.from === r.to })
+    }
+    if (draft) out.push({ key: 'draft', kind: 'draft', pos: draft.from, end: draft.to })
+    return out.sort((a, b) => a.pos - b.pos)
+  })()
+
+  /** The suggestion or comment the cursor is in. */
+  const keyAtCursor = (): string | null => {
+    if (!editor) return null
+    // Where several overlap, the one about the least text is the one meant.
+    const here = keysAtCursor(editor.state)
+    const span = (it: MarginItem) => {
+      if (it.kind === 'suggestion') return it.suggestion.to - it.suggestion.from
+      const r = it.kind === 'comment' ? places?.get(it.thread.id) : null
+      return r ? r.to - r.from - 0.5 : Infinity
+    }
+    return items.filter((it) => here.has(it.key)).sort((a, b) => span(a) - span(b))[0]?.key ?? null
+  }
+  const chosen = draft ? 'draft' : picked && items.some((it) => it.key === picked) ? picked : null
+  const [pointed, setPointed] = useState<string | null>(null)
+  const activeKey = chosen ?? keyAtCursor()
+  // What the pointer is on lights up in the text for as long as it is there.
+  const litKey = pointed && items.some((it) => it.key === pointed) ? pointed : activeKey
+  const focusId = litKey && litKey !== 'draft' ? litKey.slice(2) : null
+  const focusKind = litKey?.startsWith('c:') ? 'comment' : 'suggestion'
+  useEffect(() => {
+    if (editor) setFocus(editor, focusId ? { kind: focusKind, id: focusId } : null)
+  }, [editor, focusId, focusKind])
+
+  const topOf = useCallback(
+    (pos: number) => {
+      const canvas = canvasRef.current
+      if (!editor || !canvas) return 0
+      try {
+        const size = editor.state.doc.content.size
+        return editor.view.coordsAtPos(Math.max(0, Math.min(pos, size))).top - canvas.getBoundingClientRect().top - 4
+      } catch {
+        return 0
+      }
+    },
+    [editor],
+  )
+
+  // Cards go beside the page only where that leaves it a comfortable width.
+  const [compact, setCompact] = useState(false)
+  useLayoutEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const ro = new ResizeObserver(() => setCompact(canvas.clientWidth < 900))
+    ro.observe(canvas)
+    return () => ro.disconnect()
+  }, [editor])
+
+  if (!editor) return null
+
+  /** Clicking a change or a commented text opens its card. */
+  const openClicked = (e: React.MouseEvent) => {
+    // Between two lines of the same text there is a sliver that belongs to neither: look just above and below as well.
+    const at = [0, -8, 8].map((dy) => document.elementFromPoint(e.clientX, e.clientY + dy)?.closest('.prose :is(.track, .track-modification, .comment-anchor)')).find(Boolean)
+    if (!at) return
+    const comment = at.getAttribute('data-comment-id')
+    const key = comment ? 'c:' + comment : 's:' + at.getAttribute('data-id')
+    // After the editor has moved its cursor there, which counts as moving on from the card before.
+    setTimeout(() => editor.state.selection.empty && setPicked(key), 30)
+  }
+
+  const rel = (pos: number, side: -1 | 1 = 1) => {
+    const canvas = canvasRef.current!.getBoundingClientRect()
+    const c = editor.view.coordsAtPos(pos, side)
+    return { top: c.top - canvas.top, bottom: c.bottom - canvas.top, left: c.left - canvas.left }
+  }
+
+  const sel = editor.state.selection
+  const page = canvasRef.current?.querySelector('.page') as HTMLElement | null
+  const showBubble = !sel.empty && editor.isFocused && !ask && !draft && !mouseDown && linkEdit === null && !!canvasRef.current
+  let bubble: { top: number; left: number } | null = null
+  // The cursor resting in a link offers to follow it.
+  const linkHref: string = sel.empty && editor.isFocused && !ask && !draft && !mouseDown && linkEdit === null ? editor.getAttributes('link').href || '' : ''
+  if ((showBubble || linkEdit !== null || linkHref) && canvasRef.current && page) {
+    try {
+      const a = rel(sel.from)
+      const b = rel(sel.to, -1)
+      const mid = a.top === b.top ? (a.left + b.left) / 2 : page.offsetLeft + page.offsetWidth / 2
+      bubble = {
+        top: Math.max(4, a.top - 46),
+        left: Math.max(page.offsetLeft + 150, Math.min(mid, page.offsetLeft + page.offsetWidth - 150)),
+      }
+    } catch {}
+  }
+  let askPos: { top: number; left: number; width: number } | null = null
+  if (ask && canvasRef.current && page) {
+    try {
+      const b = rel(Math.min(ask.to, editor.state.doc.content.size), -1)
+      const width = Math.min(520, page.offsetWidth - 48)
+      askPos = { top: b.bottom + 10, left: page.offsetLeft + (page.offsetWidth - width) / 2, width }
+    } catch {}
+  }
+
+  const boxOf = (from: number, to: number) => {
+    try {
+      const size = editor.state.doc.content.size
+      const a = rel(Math.min(from, size))
+      const b = rel(Math.min(to, size), -1)
+      return { left: b.top > a.top + 4 ? 0 : a.left, top: a.top, bottom: Math.max(a.bottom, b.bottom), line: a.bottom }
+    } catch {
+      return null
+    }
+  }
+
+  const submitAsk = (text: string) => {
+    if (!text.trim() || !ask) return
+    editor.commands.setTextSelection({ from: ask.from, to: ask.to })
+    session.ask({ text: text.trim(), path: file.path, kind: 'inline', selection: selectionContext(editor) })
+    setAsk(null)
+    setAskText('')
+    onUseChat()
+  }
+
+  const openLink = () => setLinkEdit(editor.getAttributes('link').href || '')
+  const applyLink = () => {
+    const href = (linkEdit || '').trim()
+    if (!href) editor.chain().focus().extendMarkRange('link').unsetLink().run()
+    // With nothing selected the address is its own text.
+    else if (editor.state.selection.empty && !editor.isActive('link')) editor.chain().focus().insertContent({ type: 'text', text: href, marks: [{ type: 'link', attrs: { href: /^[a-z]+:|^[/#]/i.test(href) ? href : 'https://' + href } }] }).run()
+    else editor.chain().focus().extendMarkRange('link').setLink({ href: /^[a-z]+:|^[/#]/i.test(href) ? href : 'https://' + href }).run()
+    setLinkEdit(null)
+  }
+
+  const activate = (it: MarginItem) => {
+    if (it.kind === 'draft') return
+    if (it.kind === 'comment' && it.gone) return setPicked(it.key)
+    const size = editor.state.doc.content.size
+    const $pos = editor.state.doc.resolve(Math.min(it.pos + 1, size))
+    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.near($pos)).scrollIntoView())
+    editor.view.focus()
+    setPicked(it.key)
+  }
+  const closeFind = () => {
+    setFinding(null)
+    endFind(editor)
+    editor.view.focus()
+  }
+  const resolved = snap.comments.filter((c) => c.resolved)
+
+  const words = countWords(editor.state.doc.textContent)
+
+  file.onComment = (step) => {
+    const all = items.filter((it) => it.kind === 'comment' && !it.gone)
+    const at = all.findIndex((it) => it.key === activeKey)
+    const from = editor.state.selection.from
+    const next = at >= 0 ? all[at + step] : step > 0 ? all.find((it) => it.pos > from) : all.findLast((it) => it.pos < from)
+    const it = next ?? all.at(step > 0 ? 0 : -1)
+    if (it) activate(it)
+  }
+
+  return (
+    <div className={`editor-pane ${active ? '' : 'behind'}`} aria-hidden={!active}>
+      <div className="docbar">
+        <Toolbar editor={editor} onComment={startComment} onLink={openLink} />
+        <span className="spacer" />
+        {resolved.length > 0 && <Resolved threads={resolved} onReopen={(id) => file.reopenComment(id)} />}
+        {suggestions.length > 0 && <Review doc={file} suggestions={suggestions} />}
+        <Picker
+          className={`mode-pick ${userMode}`}
+          label="Your editing mode"
+          title={`How your own typing is treated (${keys('⇧⌘E')})`}
+          value={userMode}
+          choices={[
+            { id: 'direct', name: 'Editing', note: 'Your typing changes the text' },
+            { id: 'suggest', name: 'Suggesting', note: 'Your typing is a tracked change' },
+          ]}
+          onPick={(id) => setUserMode(id as EditMode)}
+        >
+          {userMode === 'direct' ? <PencilLine size={13} /> : <GitPullRequestDraft size={13} />}
+          <span className="pill-value">{userMode === 'direct' ? 'Editing' : 'Suggesting'}</span>
+        </Picker>
+        {menu}
+      </div>
+      {finding && <FindBar editor={editor} {...finding} onClose={closeFind} />}
+      <div className="doc-scroll" onScroll={() => ask && setAsk({ ...ask })}>
+        <div
+          className={`doc-canvas ${compact ? 'compact' : items.length ? 'has-margin' : ''}`}
+          ref={canvasRef}
+          onMouseDown={(e) => compact && !(e.target as Element).closest('.card, .marker') && setPicked(null)}
+          onKeyDown={(e) => compact && e.key === 'Escape' && setPicked(null)}
+        >
+          <div
+            className={`page mode-${userMode}`}
+            onMouseDown={() => setMouseDown(true)}
+            onMouseUp={() => setMouseDown(false)}
+            onMouseLeave={() => setMouseDown(false)}
+            onClick={openClicked}
+          >
+            {snap.state !== 'ready' && <div className="page-loading">Opening…</div>}
+            <EditorContent editor={editor} />
+            <div className="page-foot">
+              {words.toLocaleString()} {words === 1 ? 'word' : 'words'}
+            </div>
+          </div>
+
+          <Margin
+            items={items}
+            activeKey={activeKey}
+            topOf={topOf}
+            compact={compact}
+            openKey={chosen}
+            onPoint={setPointed}
+            onOpen={(key) => {
+              const it = items.find((x) => x.key === key)
+              if (it) activate(it)
+              else setPicked(null)
+            }}
+            boxOf={boxOf}
+            agent={agentId}
+            onActivate={activate}
+            onFocusCard={setPicked}
+            onResolveSuggestion={(s: Suggestion, action) => file.resolve(s, action)}
+            onPostDraft={(text) => {
+              if (draft) file.addComment(draft.from, draft.to, text)
+              setDraft(null)
+              if (MENTION.test(text)) onUseChat()
+            }}
+            onCancelDraft={() => {
+              setDraft(null)
+              editor.commands.focus()
+            }}
+            onReply={(id, text) => file.reply(id, text)}
+            onResolveComment={(id) => file.resolveComment(id)}
+            onEdit={(id, reply, text) => {
+              file.editComment(id, reply, text)
+              if (MENTION.test(text)) onUseChat()
+            }}
+            onDelete={(id, reply) => file.deleteComment(id, reply)}
+          />
+
+          {bubble && linkEdit === null && showBubble && (
+            <div className="bubble" style={{ top: bubble.top, left: bubble.left }} onMouseDown={(e) => e.preventDefault()}>
+              <button className="bubble-ask" onClick={startAsk}>
+                <PenLine size={14} /> Ask {agent}
+              </button>
+              <button onClick={startComment} title={`Comment (${keys('⌥⌘M')})`}>
+                <MessageSquarePlus size={15} /> Comment
+              </button>
+              <span className="sep" />
+              <button className={editor.isActive('bold') ? 'on' : ''} onClick={() => editor.chain().focus().toggleBold().run()} aria-label="Bold">
+                <Bold size={15} />
+              </button>
+              <button className={editor.isActive('italic') ? 'on' : ''} onClick={() => editor.chain().focus().toggleItalic().run()} aria-label="Italic">
+                <Italic size={15} />
+              </button>
+              <button className={editor.isActive('link') ? 'on' : ''} onClick={openLink} aria-label="Link">
+                <Link2 size={15} />
+              </button>
+            </div>
+          )}
+
+          {bubble && linkHref && (
+            <div className="bubble bubble-follow" style={{ top: bubble.top, left: bubble.left }} onMouseDown={(e) => e.preventDefault()}>
+              <button className="follow" title={`Open the link (${keys('⌘-click')})`} onClick={() => followRef.current(linkHref)}>
+                <ExternalLink size={14} />
+                <span>{linkHref.replace(/^https?:\/\/(www\.)?/i, '')}</span>
+              </button>
+              <span className="sep" />
+              <button onClick={openLink} title="Change the link" aria-label="Change the link">
+                <Pencil size={14} />
+              </button>
+              <button onClick={() => editor.chain().focus().extendMarkRange('link').unsetLink().run()} title="Remove the link" aria-label="Remove the link">
+                <Unlink size={14} />
+              </button>
+            </div>
+          )}
+
+          {bubble && linkEdit !== null && (
+            <div className="bubble bubble-link" style={{ top: bubble.top, left: bubble.left }}>
+              <input
+                autoFocus
+                value={linkEdit}
+                placeholder="Paste or type a link"
+                onChange={(e) => setLinkEdit(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') applyLink()
+                  if (e.key === 'Escape') {
+                    setLinkEdit(null)
+                    editor.commands.focus()
+                  }
+                }}
+              />
+              <button onClick={applyLink} aria-label="Apply link">
+                <Check size={15} />
+              </button>
+              <button
+                onClick={() => {
+                  setLinkEdit('')
+                  editor.chain().focus().extendMarkRange('link').unsetLink().run()
+                  setLinkEdit(null)
+                }}
+                aria-label="Remove link"
+              >
+                <X size={15} />
+              </button>
+            </div>
+          )}
+
+          {ask && askPos && (
+            <div className="ask-pop" style={askPos}>
+              <div className="ask-row">
+                <PenLine size={16} className="ask-icon" />
+                <input
+                  autoFocus
+                  value={askText}
+                  placeholder={ask.from === ask.to ? `Ask ${agent} to write or change something here…` : `Ask ${agent} about the selection…`}
+                  onChange={(e) => setAskText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing) submitAsk(askText)
+                    const again = e.key.toLowerCase() === 'k' && e.shiftKey && (e.metaKey || e.ctrlKey)
+                    if (e.key === 'Escape' || again) {
+                      e.preventDefault()
+                      if (!again) setAskText('')
+                      setAsk(null)
+                      editor.commands.focus()
+                    }
+                  }}
+                />
+                <button className="send" disabled={!askText.trim()} onClick={() => submitAsk(askText)} aria-label={`Send to ${agent}`}>
+                  <ArrowUp size={16} />
+                </button>
+              </div>
+              {ask.from !== ask.to && (
+                <div className="ask-chips">
+                  {QUICK_ASKS.map((q) => (
+                    <button key={q.label} onClick={() => submitAsk(q.text)}>
+                      {q.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {busy && <div className="ask-busy">{agent} is still working. This goes out when it is done.</div>}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+})

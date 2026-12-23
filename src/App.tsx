@@ -1,0 +1,414 @@
+import { isMac, keys, mod } from './keys'
+import type { AgentId } from '../shared/agents'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { getHTMLFromFragment } from '@tiptap/core'
+import { PanelLeft, PanelRight, Ellipsis, Copy, FileDown, Moon, Sun, Type, CloudOff, Keyboard } from 'lucide-react'
+import type { EditMode } from '../shared/types'
+import { Session, useSession } from './session'
+import * as docApi from './editor/doc'
+import { EditorPane } from './components/EditorPane'
+import { ChatPanel } from './components/Chat'
+import { DocTabs } from './components/DocTabs'
+import { Menu } from './components/Menu'
+import { QuickOpen } from './components/QuickOpen'
+import { Shortcuts } from './components/Shortcuts'
+import { Sidebar, type WorkspaceState } from './components/Sidebar'
+import { FolderPicker } from './components/FolderPicker'
+import { api } from './api'
+
+const session = new Session()
+;(window as any).__2ndraft = { session, doc: docApi }
+
+function useStored<T>(key: string, initial: T): [T, (v: T) => void] {
+  const [value, setValue] = useState<T>(() => {
+    try {
+      const raw = localStorage.getItem('2ndraft.' + key)
+      return raw === null ? initial : (JSON.parse(raw) as T)
+    } catch {
+      return initial
+    }
+  })
+  const set = useCallback(
+    (v: T) => {
+      setValue(v)
+      try {
+        localStorage.setItem('2ndraft.' + key, JSON.stringify(v))
+      } catch {}
+    },
+    [key],
+  )
+  return [value, set]
+}
+
+/** The edge between two columns: drag to resize, double-click for the usual width. */
+function Edge({ side, width, usual, min, max, onWidth }: { side: 'left' | 'right'; width: number; usual: number; min: number; max: () => number; onWidth: (w: number) => void }) {
+  const [dragging, setDragging] = useState(false)
+  const from = useRef({ x: 0, w: 0 })
+  const fit = (w: number) => Math.round(Math.max(min, Math.min(max(), w)))
+  return (
+    <div
+      className={`edge edge-${side} ${dragging ? 'on' : ''}`}
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={side === 'left' ? 'Resize the document list' : 'Resize the chat'}
+      onDoubleClick={() => onWidth(usual)}
+      onPointerDown={(e) => {
+        e.preventDefault()
+        e.currentTarget.setPointerCapture(e.pointerId)
+        from.current = { x: e.clientX, w: width }
+        setDragging(true)
+      }}
+      onPointerMove={(e) => {
+        if (dragging) onWidth(fit(from.current.w + (e.clientX - from.current.x) * (side === 'left' ? 1 : -1)))
+      }}
+      onPointerUp={() => setDragging(false)}
+      onPointerCancel={() => setDragging(false)}
+    />
+  )
+}
+
+export default function App() {
+  const docs = useSession(session, (s) => s.docs)
+  const awake = useSession(session, (s) => s.awake)
+  const doc = useSession(session, (s) => s.doc)
+  const online = useSession(session, (s) => s.online)
+  const review = useSession(session, (s) => s.review)
+  const [ws, setWs] = useState<WorkspaceState | null>(null)
+  const wsRef = useRef<WorkspaceState | null>(null)
+  wsRef.current = ws
+  const [picking, setPicking] = useState(false)
+  const [finding, setFinding] = useState(false)
+  const [shortcuts, setShortcuts] = useState(false)
+  const closeShortcuts = useCallback(() => setShortcuts(false), [])
+  const [sidebarOpen, setSidebarOpen] = useStored('sidebar', true)
+  const [chatOpen, setChatOpen] = useStored('chat', true)
+  const [sideWidth, setSideWidth] = useStored('sideWidth', 236)
+  const [chatWidth, setChatWidth] = useStored('chatWidth', 420)
+  const [theme, setTheme] = useStored<'light' | 'dark'>('theme', matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+  const [font, setFont] = useStored<'serif' | 'sans'>('font', 'serif')
+  const [userMode, setUserMode] = useStored<EditMode>('userMode', 'direct')
+  const [models, setModels] = useStored<Partial<Record<AgentId, string>>>('models', {})
+  const [efforts, setEfforts] = useStored<Partial<Record<AgentId, string>>>('efforts', {})
+  const [agent, setAgent] = useStored<AgentId>('agent', 'claude')
+  const [toast, setToast] = useState<string | null>(null)
+  const [chatFocusRev, setChatFocusRev] = useState(0)
+  const [windowWidth, setWindowWidth] = useState(window.innerWidth)
+  useEffect(() => {
+    const onResize = () => setWindowWidth(window.innerWidth)
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
+
+  session.models = models
+  session.efforts = efforts
+  session.agent = agent
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme
+    document.documentElement.dataset.font = font
+  }, [theme, font])
+
+  const folder = ws?.workspaceName
+  useEffect(() => {
+    document.title = folder ? `2ndraft ${folder}` : '2ndraft'
+  }, [folder])
+
+  const notify = useCallback((message: string) => {
+    setToast(message)
+    window.setTimeout(() => setToast((t) => (t === message ? null : t)), 3500)
+  }, [])
+  const refresh = useCallback(async () => setWs(await api<WorkspaceState>('/api/state')), [])
+  const useChat = useCallback(() => setChatOpen(true), [setChatOpen])
+  const focusChat = useCallback(() => {
+    setChatOpen(true)
+    setChatFocusRev((n) => n + 1)
+  }, [setChatOpen])
+
+  const enter = useCallback((state: WorkspaceState) => {
+    setWs(state)
+    // Before there were tabs, only the last document of each folder was remembered.
+    let last: string | null = null
+    try {
+      last = JSON.parse(localStorage.getItem('2ndraft.lastDocs') || '{}')[state.workspace] ?? null
+    } catch {}
+    session.restore(state.workspace, last ?? (state.docs === 1 ? state.start : null))
+  }, [])
+
+  /** Open another folder, with the documents and chats that were open in it. */
+  const switchFolder = useCallback(
+    async (path: string) => {
+      if (path !== wsRef.current?.workspace) {
+        await session.leave()
+        try {
+          await api('/api/workspace', { path })
+        } finally {
+          enter(await api<WorkspaceState>('/api/state'))
+        }
+      }
+      setPicking(false)
+    },
+    [enter],
+  )
+
+  useEffect(() => {
+    session.onError = notify
+    session.onFolderChange = () => void refresh().catch(() => {})
+    api<WorkspaceState>('/api/state')
+      .then(enter)
+      .catch((e) => notify(e.message))
+    const onFocus = () => void refresh().catch(() => {})
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
+  }, [enter, notify, refresh])
+
+  // Two keys in a row with the others held down, as in Google Docs: N or P, then U for a suggestion or C for a comment.
+  // Taken before the editor sees them: on Windows it has Ctrl+Alt+C for a code block.
+  useEffect(() => {
+    let way: 1 | -1 | 0 = 0
+    const onKey = (e: KeyboardEvent) => {
+      if (['Control', 'Meta', 'Alt'].includes(e.key)) return
+      const first = way
+      way = 0
+      // AltGr, which types letters on many keyboards, reads as Ctrl+Alt on Windows.
+      if (e.shiftKey || !e.ctrlKey || !(isMac ? e.metaKey : e.altKey) || e.getModifierState('AltGraph') || !session.doc) return
+      if (e.code === 'KeyN') way = 1
+      else if (e.code === 'KeyP') way = -1
+      else if (first && e.code === 'KeyU') session.doc.review(first > 0 ? 'next' : 'prev')
+      else if (first && e.code === 'KeyC') session.doc.onComment(first)
+      else return
+      e.preventDefault()
+      e.stopPropagation()
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [])
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      // Find looks in the document, not in the page around it. Asked for again from the find bar, the browser's own opens.
+      if (mod(e) && !e.altKey && session.doc) {
+        const again = !!(e.target as Element | null)?.closest?.('.find-bar')
+        const step = e.key.toLowerCase() === 'g' ? (e.shiftKey ? -1 : 1) : undefined
+        if (step || (e.key === 'f' && !again)) {
+          e.preventDefault()
+          return session.doc.onFind(step)
+        }
+      }
+      if (mod(e) && !e.altKey && e.shiftKey && e.key.toLowerCase() === 'o') {
+        e.preventDefault()
+        return setPicking(true)
+      }
+      if (e.shiftKey || (isMac && e.altKey)) return
+      let done = true
+      if (mod(e) && !e.altKey) {
+        if (e.key === 'l' || e.key === 'j') focusChat()
+        else if (e.key === 'o') setFinding(true)
+        else if (e.key === '/') setShortcuts((on) => !on)
+        else if (e.key === 's') notify('Every change is saved as you type.')
+        else done = false
+      } else if (isMac ? e.ctrlKey : e.altKey && !e.ctrlKey && !e.metaKey) {
+        // The browser keeps ⌘W and ⌘1–9 (Ctrl on Windows) for its own tabs; with ⌃ (there Alt) they are ours.
+        const at = session.doc ? session.docs.indexOf(session.doc) : -1
+        const n = session.docs.length
+        const go = (i: number) => session.docs[i] && session.openDoc(session.docs[i].path)
+        if (/^[1-9]$/.test(e.key)) go(Number(e.key) - 1)
+        else if (e.key === '[' && n) go((at - 1 + n) % n)
+        else if (e.key === ']' && n) go((at + 1) % n)
+        else if (e.key === 'w' && session.doc) session.closeDocs([session.doc.path])
+        else done = false
+      } else done = false
+      if (done) e.preventDefault()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [focusChat, notify])
+
+  // A file dropped where nothing takes it must not replace the page.
+  useEffect(() => {
+    const hold = (e: DragEvent) => {
+      if (e.defaultPrevented || !e.dataTransfer?.types.includes('Files')) return
+      e.preventDefault()
+      e.dataTransfer.dropEffect = 'none'
+    }
+    window.addEventListener('dragover', hold)
+    window.addEventListener('drop', hold)
+    return () => {
+      window.removeEventListener('dragover', hold)
+      window.removeEventListener('drop', hold)
+    }
+  }, [])
+
+  const openDoc = useCallback((path: string, isNew = false) => void session.openDoc(path, { focus: isNew }), [])
+  const renameDoc = useCallback(
+    async (from: string, to: string) => {
+      await session.docs.find((d) => d.path === from)?.flush()
+      const r = await api<{ path: string }>('/api/rename', { from, to })
+      session.renamedDoc(from, r.path)
+      await refresh()
+    },
+    [refresh],
+  )
+  const deleteDoc = useCallback(
+    async (path: string) => {
+      await session.docs.find((d) => d.path === path)?.flush()
+      await api('/api/delete', { path })
+      session.closeDocs([path], false)
+      await refresh()
+    },
+    [refresh],
+  )
+  const chooseFolder = useCallback(() => setPicking(true), [])
+  const onSwitch = useCallback((path: string) => void switchFolder(path).catch((e) => notify(e.message)), [switchFolder, notify])
+
+  const docMenu = useMemo(() => {
+    const copyRich = async () => {
+      const editor = session.doc?.editor
+      if (!editor) return
+      const html = getHTMLFromFragment(docApi.proposed(editor.state).doc.content, editor.schema)
+      const md = docApi.getMarkdown(editor, '')
+      await navigator.clipboard.write([
+        new ClipboardItem({ 'text/html': new Blob([html], { type: 'text/html' }), 'text/plain': new Blob([md], { type: 'text/plain' }) }),
+      ])
+      notify('Copied as rich text. Paste into Google Docs, email or anywhere else.')
+    }
+    const copyMarkdown = async () => {
+      const editor = session.doc?.editor
+      if (!editor) return
+      await navigator.clipboard.writeText(docApi.getMarkdown(editor, ''))
+      notify('Copied as Markdown.')
+    }
+    const word = async () => {
+      const d = session.doc
+      if (!d) return
+      await d.flush()
+      location.href = `/api/export?path=${encodeURIComponent(d.path)}`
+    }
+    return (
+      <Menu
+        button={() => (
+          <button className="icon-btn" title="More" aria-label="More">
+            <Ellipsis size={18} />
+          </button>
+        )}
+      >
+        {(close) => {
+          const run = (fn: () => Promise<void>) => () => {
+            close()
+            fn().catch((e) => notify(e.message))
+          }
+          return (
+            <>
+              <button onClick={run(copyRich)}>
+                <Copy size={14} /> Copy as rich text
+              </button>
+              <button onClick={run(copyMarkdown)}>
+                <Copy size={14} /> Copy as Markdown
+              </button>
+              <button onClick={run(word)}>
+                <FileDown size={14} /> Download as Word
+              </button>
+              <hr />
+              <button
+                onClick={() => {
+                  close()
+                  setShortcuts(true)
+                }}
+              >
+                <Keyboard size={14} /> Keyboard shortcuts <kbd>{keys('⌘/')}</kbd>
+              </button>
+              <button onClick={() => setFont(font === 'serif' ? 'sans' : 'serif')}>
+                <Type size={14} /> {font === 'serif' ? 'Use sans-serif text' : 'Use serif text'}
+              </button>
+              <button onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>
+                {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />} {theme === 'dark' ? 'Light appearance' : 'Dark appearance'}
+              </button>
+            </>
+          )
+        }}
+      </Menu>
+    )
+  }, [font, theme, notify, setFont, setTheme])
+
+  const sideToggle = (
+    <button className="icon-btn" aria-label="Toggle workspace" aria-pressed={sidebarOpen} onClick={() => setSidebarOpen(!sidebarOpen)}>
+      <PanelLeft size={17} />
+    </button>
+  )
+  // With no document open the chat has the window to itself.
+  const alone = !docs.length
+  const showChat = chatOpen || alone
+  // When the window is small the chat gives way first: the document keeps a readable width.
+  const room = Math.max(300, windowWidth - (sidebarOpen ? sideWidth : 0) - 600)
+  const shownChat = Math.min(chatWidth, room)
+  const columns = [sidebarOpen && `${sideWidth}px`, !alone && 'minmax(0, 1fr)', showChat && (alone ? 'minmax(0, 1fr)' : `${shownChat}px`)].filter(Boolean).join(' ')
+
+  return (
+    <div className={`app ${alone ? 'alone' : ''}`} style={{ gridTemplateColumns: columns } as CSSProperties}>
+      {sidebarOpen && (
+        <div className="col">
+          <Sidebar ws={ws} review={review} current={doc?.path ?? null} onOpen={openDoc} onRename={renameDoc} onDelete={deleteDoc} refresh={refresh} onError={notify} onChooseFolder={chooseFolder} onSwitch={onSwitch} />
+          <Edge side="left" width={sideWidth} usual={236} min={180} max={() => 420} onWidth={setSideWidth} />
+        </div>
+      )}
+
+      {!alone && (
+        <main className="main">
+          <header className="topbar">
+            {sideToggle}
+            <DocTabs session={session} />
+            <button className="icon-btn" title={`Chat (${keys('⌘J')})`} aria-label="Toggle chat" aria-pressed={chatOpen} onClick={() => setChatOpen(!chatOpen)}>
+              <PanelRight size={17} />
+            </button>
+          </header>
+          <div className="panes">
+            {/* In the order they were first shown, not that of the tabs: moving an editor in the page loses its scroll position. */}
+            {[...awake].map((d) => (
+              <EditorPane key={d.path} session={session} doc={d} active={d === doc} userMode={userMode} setUserMode={setUserMode} onUseChat={useChat} onError={notify} menu={docMenu} />
+            ))}
+          </div>
+        </main>
+      )}
+
+      {showChat && (
+        <div className="col">
+          <ChatPanel
+            session={session}
+            ws={ws}
+            alone={alone}
+            lead={alone ? sideToggle : null}
+            onError={notify}
+            onFind={() => setFinding(true)}
+            tail={
+              alone ? (
+                <button className="icon-btn" title={theme === 'dark' ? 'Light appearance' : 'Dark appearance'} aria-label="Switch appearance" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>
+                  {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
+                </button>
+              ) : null
+            }
+            models={models}
+            setModels={setModels}
+            efforts={efforts}
+            setEfforts={setEfforts}
+            setAgent={setAgent}
+            focusRev={chatFocusRev}
+          />
+          {!alone && <Edge side="right" width={shownChat} usual={420} min={300} max={() => room} onWidth={setChatWidth} />}
+        </div>
+      )}
+
+      {shortcuts && <Shortcuts onClose={closeShortcuts} />}
+      {finding && <QuickOpen session={session} onClose={() => setFinding(false)} onOpen={openDoc} />}
+      {picking && <FolderPicker onClose={() => setPicking(false)} onPick={switchFolder} />}
+      {!online && ws && (
+        <div className="offline" role="status">
+          <CloudOff size={14} /> 2ndraft’s server is not running. What you type is kept here and saved when it is back.
+        </div>
+      )}
+      {toast && (
+        <div className="toast" role="status">
+          {toast}
+        </div>
+      )}
+    </div>
+  )
+}

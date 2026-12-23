@@ -1,0 +1,171 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { after, before, test } from 'node:test'
+import { findBin, within } from '../server/platform'
+import { connect, startApp, type App } from './app'
+
+const WIN = process.platform === 'win32'
+let app: App
+const file = (rel: string) => path.join(app.folder, rel)
+
+before(async () => {
+  app = await startApp({ 'First.md': '# First\n', 'sub/deep/Note.md': 'one\n', 'crlf.md': '\ufeff# Title\r\n\r\nBody\r\n', 'page.html': '<p>hi</p>' })
+})
+after(() => app.stop())
+
+test('lists the folder with forward slashes', async () => {
+  const { json } = await app.api('/api/state')
+  assert.deepEqual(json.tree.map((n: any) => n.path), ['sub', 'crlf.md', 'First.md'])
+  assert.equal(json.docs, 3)
+  assert.deepEqual((await app.api('/api/ls?dir=sub/deep')).json.entries.map((n: any) => n.path), ['sub/deep/Note.md'])
+  assert.deepEqual((await app.api('/api/find?q=note')).json.results.map((n: any) => n.path), ['sub/deep/Note.md'])
+})
+
+test('finds the installed agent and no other', async () => {
+  const { json } = await app.api('/api/state')
+  assert.deepEqual(json.agents.filter((a: any) => a.available).map((a: any) => a.id), ['codex'])
+})
+
+test('makes, renames and trashes documents', async () => {
+  assert.equal((await app.api('/api/file', { path: 'new/Draft' })).json.path, 'new/Draft.md')
+  assert.equal((await app.api('/api/rename', { from: 'new/Draft.md', to: 'new/draft.md' })).status, 200)
+  assert.deepEqual(fs.readdirSync(file('new')), ['draft.md'])
+  assert.equal((await app.api('/api/rename', { from: 'new/draft.md', to: 'First.md' })).status, 400)
+  const gone = await app.api('/api/delete', { path: 'new/draft.md' })
+  assert.equal(gone.status, 200, JSON.stringify(gone.json))
+  assert.ok(!fs.existsSync(file('new/draft.md')))
+})
+
+test('refuses names Windows cannot keep', { skip: !WIN }, async () => {
+  for (const name of ['What now?.md', 'First.md:hidden.md', 'con.md', 'a/b|c.md']) assert.equal((await app.api('/api/file', { path: name })).status, 400, name)
+})
+
+test('stays inside the folder', async () => {
+  assert.equal((await app.api('/api/file', { path: '../out.md' })).status, 400)
+  assert.equal(within(app.folder, path.dirname(app.folder)), null)
+  assert.equal(within(app.folder, app.folder + '2'), null)
+})
+
+test('turns away other websites, and keeps web pages from acting as 2ndraft', async () => {
+  assert.equal((await app.api('/api/state', undefined, { origin: 'https://example.com' })).status, 403)
+  assert.equal((await app.api('/api/state', undefined, { origin: 'http://localhost:3000' })).status, 403)
+  assert.equal((await app.api('/api/state', undefined, { origin: `http://127.0.0.1:${app.port}` })).status, 200)
+  const page = await fetch(`${app.url}/ws-file/page.html`)
+  assert.match(page.headers.get('content-security-policy') ?? '', /^sandbox/)
+})
+
+test('browses folders', async () => {
+  const { json } = await app.api('/api/dirs?path=' + encodeURIComponent(app.folder))
+  assert.deepEqual(json.dirs.map((d: any) => d.name).filter((n: string) => n !== 'new'), ['sub'])
+  assert.equal(json.recents[0].parent, path.dirname(app.folder))
+  if (WIN) {
+    assert.ok(json.places.some((p: any) => p.path === 'C:\\'))
+    assert.equal((await app.api('/api/dirs?path=c:')).json.path, 'C:\\')
+  }
+})
+
+test('keeps the line endings of a file', async () => {
+  const w = await connect(app)
+  w.send({ t: 'open', path: 'crlf.md' })
+  const opened = await w.next('opened')
+  assert.equal(opened.markdown, '# Title\n\nBody\n')
+  w.send({ t: 'save', path: 'crlf.md', markdown: '# Title\n\nBody, longer\n', sidecar: { syncedHash: opened.fileHash } as any })
+  await w.next('saved')
+  assert.equal(fs.readFileSync(file('crlf.md'), 'utf8'), '\ufeff# Title\r\n\r\nBody, longer\r\n')
+  // Another program's edit arrives; our own save did not come back as one.
+  fs.writeFileSync(file('crlf.md'), '\ufeff# Title\r\n\r\nOutside\r\n')
+  assert.equal((await w.next('external')).markdown, '# Title\n\nOutside\n')
+  w.close()
+})
+
+test('counts waiting suggestions by path in the folder', async () => {
+  const w = await connect(app)
+  w.send({ t: 'open', path: 'sub/deep/Note.md' })
+  const { fileHash } = await w.next('opened')
+  w.send({ t: 'save', path: 'sub/deep/Note.md', markdown: 'two\n', sidecar: { syncedHash: fileHash, pending: 2 } as any })
+  await w.next('review', (m) => m.counts['sub/deep/Note.md'] === 2)
+  w.close()
+})
+
+const chatSend = (chat: string, text: string) => ({ t: 'chat.send' as const, chat, path: null, others: [], text, events: [] })
+
+test('talks to an agent, and renames the chat', async () => {
+  const w = await connect(app)
+  w.send({ t: 'chat.open', tab: 't1', fresh: true, agent: 'codex' })
+  const { session } = await w.next('chat.state')
+  // Characters a Windows shell would act on.
+  const text = 'say "hi" & echo %PATH% | more > x\nsecond line ü 你好'
+  w.send(chatSend(session.id, text))
+  const done = await w.next('chat.state', (m) => !m.chat.running && m.chat.messages.length > 1)
+  assert.equal((done.chat.messages[1].parts![0] as any).text, `Heard: ${text}`)
+  w.send({ t: 'chat.rename', chat: done.session.id, title: 'My  chat' })
+  assert.equal((await w.next('chat.state', (m) => m.session.title === 'My chat')).session.named, true)
+  const listed = (await app.api('/api/sessions')).json.sessions
+  assert.equal(listed.find((s: any) => s.id === done.session.id).title, 'My chat')
+  // The next message keeps the name.
+  w.send(chatSend(done.session.id, 'again'))
+  assert.equal((await w.next('chat.state', (m) => !m.chat.running && m.chat.messages.length > 3)).session.title, 'My chat')
+  w.close()
+})
+
+test('keeps the name given before the first message', async () => {
+  const w = await connect(app)
+  w.send({ t: 'chat.open', tab: 't1', fresh: true, agent: 'codex' })
+  const { session } = await w.next('chat.state')
+  w.send({ t: 'chat.rename', chat: session.id, title: 'Named early' })
+  await w.next('chat.state', (m) => m.session.title === 'Named early')
+  w.send(chatSend(session.id, 'hello'))
+  assert.equal((await w.next('chat.state', (m) => !m.chat.running && m.chat.messages.length > 1)).session.title, 'Named early')
+  w.close()
+})
+
+test('a name given here never reaches the agent', () => {
+  for (const f of ['agent.ts', 'harness/claude.ts', 'harness/pi.ts', 'harness/codex.ts', 'harness/acp.ts', 'harness/types.ts'])
+    assert.doesNotMatch(fs.readFileSync(path.join(import.meta.dirname, '../server', f), 'utf8'), /renameSession|title: chat\.title,\s*prompt/, f)
+})
+
+test('stopping an agent stops what it started', async () => {
+  const w = await connect(app)
+  w.send({ t: 'chat.open', tab: 't1', fresh: true, agent: 'codex' })
+  const { session } = await w.next('chat.state')
+  const note = path.join(app.data, 'pids.json')
+  w.send(chatSend(session.id, `WAIT ${note}`))
+  for (let i = 0; i < 200 && !fs.existsSync(note); i++) await new Promise((r) => setTimeout(r, 50))
+  await new Promise((r) => setTimeout(r, 200))
+  const pids: number[] = JSON.parse(fs.readFileSync(note, 'utf8'))
+  // The session has its real id once the agent has begun.
+  const moved = await w.next('chat.moved', (m) => m.from === session.id)
+  w.send({ t: 'chat.stop', chat: moved.to })
+  await w.next('chat.state', (m) => !m.chat.running && m.chat.messages.some((x) => x.text === 'Stopped.'))
+  await new Promise((r) => setTimeout(r, 500))
+  for (const pid of pids) assert.throws(() => process.kill(pid, 0), `${pid} still runs`)
+  w.close()
+})
+
+test('starts the agents installed here', () => {
+  // On the test machines the real ones are installed with npm first. Each must resolve to something that can be started.
+  for (const name of (process.env.EXPECT_AGENTS ?? '').split(',').filter(Boolean)) {
+    const bin = findBin(name)
+    assert.ok(bin, `${name} was not found`)
+    if (WIN) assert.match(bin, /\.(exe|[cm]?js)$/i)
+  }
+})
+
+test('works at medium effort unless another is picked, or there is no medium', async () => {
+  const { effortFor } = await import('../shared/types')
+  const model = { id: 'm', name: 'M', efforts: ['low', 'medium', 'high'], effort: 'high' }
+  assert.equal(effortFor(model), 'medium')
+  assert.equal(effortFor(model, 'high'), 'high')
+  assert.equal(effortFor({ ...model, efforts: ['low', 'high'] }), 'high')
+})
+
+test('gives the sessions as they last were without asking again', async () => {
+  const own = await startApp({ 'a.md': 'a' })
+  try {
+    const now = (await own.api('/api/sessions')).json.sessions
+    assert.deepEqual((await own.api('/api/sessions?last=1')).json.sessions, now)
+  } finally {
+    await own.stop()
+  }
+})

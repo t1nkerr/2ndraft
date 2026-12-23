@@ -1,0 +1,256 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  :root { --bg:#f1f1f1; --page:#fff; --ink:#181818; --ink-2:#525252; --ink-3:#7c7c7c; --line:#dedede; --a:#006c96; --a-bg:#dcf1f9; --accent:#006c96;
+    --serif:'Charter','Iowan Old Style',Georgia,serif; --ui:-apple-system,BlinkMacSystemFont,sans-serif; }
+  * { box-sizing:border-box; margin:0 }
+  body { width:1920px; height:1080px; overflow:hidden; background:var(--bg); color:var(--ink); font-family:var(--serif); -webkit-font-smoothing:antialiased; position:relative }
+  body > div { position:absolute }
+  #win { overflow:hidden; background:var(--bg) }
+  #cam { position:absolute; left:0; top:0; width:1440px; height:810px; transform-origin:0 0 }
+  #cam img { position:absolute; inset:0; width:1440px; height:810px }
+  #moving svg, #moving i { position:absolute; display:block }
+  #moving i { border-radius:50%; background:var(--a) }
+  .cap { left:0; width:1920px; text-align:center; font-size:104px; line-height:1.1; font-weight:700; letter-spacing:-.03em; white-space:pre }
+  .cap span { display:inline-block; white-space:pre }
+  .cap .logo { width:96px; height:96px; vertical-align:-14px; margin-right:26px }
+  /* The first line of the README, shortened. */
+  #line b { position:absolute; left:0; top:0; white-space:pre; font:700 100px/118px var(--serif); letter-spacing:-.025em; transform-origin:0 0 }
+  #line p { position:absolute; visibility:hidden; text-align:center; font-weight:700; letter-spacing:-.025em; font-family:var(--serif) }
+  #agents img { width:112px; height:112px; margin:0 26px 0 14px; vertical-align:-14px }
+  #cursor { width:44px; height:44px; left:0; top:0; transform-origin:8px 5px; filter:drop-shadow(0 3px 5px rgba(0,0,0,.28)) }
+  #ring { width:70px; height:70px; left:-35px; top:-35px; border-radius:50%; border:4px solid var(--accent) }
+  #raw { left:360px; top:216px; width:1200px; height:800px; background:#1f1f1f; color:#e9e9e9; border-radius:18px; overflow:hidden }
+  #sweep { top:196px; width:8px; height:840px; margin-left:-4px; border-radius:4px; background:var(--accent) }
+  #raw pre { font:26px/40px 'SF Mono',Menlo,monospace; padding:48px 64px; white-space:pre-wrap }
+  #raw .h { color:#66c5ec }
+  #agents { left:0; width:1920px; top:420px; text-align:center; font-size:150px; font-weight:700; line-height:1.3; letter-spacing:-.03em; white-space:pre }
+  #agents .slot { display:inline-block; vertical-align:top; overflow:hidden; box-shadow:inset 0 -9px 0 var(--a)!important }
+  .ins { color:var(--a); background:var(--a-bg); box-shadow:0 5px 0 var(--a); border-radius:6px }
+  #end { left:0; width:1920px; top:392px; text-align:center; white-space:pre; font-size:210px; font-weight:700; letter-spacing:-.03em; line-height:1.15 }
+  #end > span { display:inline-block; vertical-align:top; position:relative }
+  #end .clip { overflow:hidden }
+  /* On a layer of its own: otherwise Chrome leaves slivers of the letters behind as the word moves. */
+  #end .last { will-change:transform }
+  #d1 i { position:absolute; left:0; right:28px; top:57%; height:9px; background:var(--a); transform-origin:0 0 }
+  #icon { left:890px; top:210px; width:140px; height:140px }
+  .tag { left:0; width:1920px; text-align:center }
+  /* What it is like elsewhere. Look-alikes of a kind of app, not of any one. */
+  .gag { left:240px; top:290px; width:1440px; height:830px; border-radius:18px 18px 0 0; overflow:hidden; background:#fff; box-shadow:0 24px 80px rgba(20,24,30,.2), 0 0 0 1px rgba(20,24,30,.1); font-family:var(--ui) }
+  .gag .row { height:64px; display:flex; gap:9px; align-items:center; padding:0 18px; background:#eceef2; border-bottom:1px solid #d3d7de; transform-origin:50% 0; overflow:hidden; white-space:nowrap }
+  .gag .row b { flex:none; height:42px; min-width:42px; padding:0 11px; border-radius:6px; background:#fff; border:1px solid #cdd2da; color:#4a5261; font:500 20px/40px var(--ui); text-align:center }
+  .gag .sheet { font:34px/58px var(--serif); padding:56px 120px; color:var(--ink) }
+  .who { position:absolute; left:0; top:0; font:600 27px/42px var(--ui); color:#fff; white-space:nowrap }
+  .who svg { display:block; width:34px; height:34px }
+  .who span { display:block; margin:-4px 0 0 22px; padding:0 12px; border-radius:4px 17px 17px 17px }
+</style>
+<body>
+<div id="win"><div id="cam"><div id="stills"></div></div></div>
+<div id="raw"><pre></pre></div><div id="sweep"></div>
+<div id="line"></div>
+<div id="agents">Works with <span class="slot ins"></span></div>
+<div class="gag" id="g1"></div><div class="gag" id="g2"></div>
+<div id="icon"></div>
+<div id="end"><span id="d1" class="clip"><b>1st </b><i></i></span><span id="i2" class="clip">2n</span><span class="last">draft</span></div>
+<div class="tag" id="t1" style="top:700px;font-size:76px">Agents suggest. You decide.</div>
+<div id="ring"></div>
+<div id="cursor"><svg viewBox="0 0 24 24" width="44" height="44"><path d="M4.5 2.6v16.6l4.3-4 2.6 6 3-1.3-2.6-5.9h5.9z" fill="#111" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/></svg></div>
+<script src="cues.cjs"></script>
+<script src=".build/meta.js"></script>
+<script>
+const C = CUES, $ = (s) => document.querySelector(s)
+const LOGO = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="100%" height="100%"><rect width="32" height="32" rx="8" fill="#006c96"/><path transform="translate(16 16) scale(1.15) translate(-16.4 -15.25)" d="M9 22.5l1.2-4.6L19.6 8.5a1.8 1.8 0 012.6 0l1.3 1.3a1.8 1.8 0 010 2.6L14.1 21.8 9 22.5z" fill="white"/></svg>`
+const clamp = (x) => Math.max(0, Math.min(1, x))
+const p = (t, at, dur) => clamp((t - at) / dur)
+const out = (x) => 1 - (1 - x) ** 3
+const io = (x) => (x < .5 ? 16 * x ** 5 : 1 - (-2 * x + 2) ** 5 / 2)
+const soft = (x) => (x < .5 ? 4 * x ** 3 : 1 - (-2 * x + 2) ** 3 / 2)
+const mix = (a, b, x) => a + (b - a) * x
+const show = (el, o) => { el.style.opacity = o; el.style.visibility = o > 0.001 ? 'visible' : 'hidden' }
+
+// ---- stills of the app, in the order they are seen, and typing laid over them where only a part changes
+const img = (n, box) => { const i = new Image(); i.src = `.build/shots/${n}.png`; if (box) i.style.cssText = `inset:auto; left:${box[0]}px; top:${box[1]}px; width:${box[2]}px; height:${box[3]}px`; $('#stills').append(i); return i }
+const typed = (k, by) => Math.ceil(META.typed[k].length / by)
+const states = [[0, 'm-editing'], [C.pill + .06, 'm-menu'], [C.pick + .06, '00-plain'], [C.marks[0][1], 'u1-sel'], [C.u1[0] + META.typed.u1.length * C.u1[1] + .1, 'u1-done'], [C.marks[1][1], 'c-sel'], [C.draft + .06, 'c-draft'], [C.commented, 'c-done'], [C.ask + .7, 'a-ready'], [C.sent + .06, 'b-sent'], [C.read, 'b-read'], [C.search, 'b-search'],
+  ...C.edits.map((at, i) => [at, `b-edit-${i + 1}`]), [C.done, 'b-done'], [C.card + .06, 'd-card'], [C.shut, 'd-shut'], ...META.clicks.map((_, i) => [C.clicks[i] + .06, `e-${i + 1}`]),
+  [C.select[1], '30-selected'], [C.bubble + .06, '31-ask'], [C.chip + .06, '33-sent'], [C.work, '34-work'], [C.said, '34-change'], [C.take + .06, '35-accept']]
+const imgs = states.map(([, n]) => img(n))
+const D = META.doc
+const typing = [['u1', C.u1, 2, [D.x, D.y, D.width, D.height], () => C.u1[0] + META.typed.u1.length * C.u1[1] + .1], ['c', C.c, 2, [D.x, D.y, D.width, D.height], () => C.commented], ['ask', C.type, 1, META.composer, () => C.sent + .06]]
+  .map(([k, [at, each], by, box, until]) => ({ at, each: each * by, until: until(), imgs: Array.from({ length: typed(k, by) }, (_, i) => img(`${k}-${String(i + 1).padStart(2, '0')}`, box)) }))
+// What turns and blinks in the app while an agent works.
+const moving = document.createElement('div'); moving.id = 'moving'; $('#cam').append(moving)
+function working(t, name) {
+  const s = META.shots[name] ?? { spins: [], dots: [] }
+  moving.innerHTML = s.spins.map(([x, y, w]) => `<svg viewBox="0 0 24 24" style="left:${x}px;top:${y}px;width:${w}px;height:${w}px;transform:rotate(${(t / .9 * 360) % 360}deg)"><path d="M21 12a9 9 0 1 1-6.219-8.56" fill="none" stroke="var(--ink-2)" stroke-width="2" stroke-linecap="round"/></svg>`).join('') +
+    s.dots.map(([x, y, w], i) => { const u = ((t - i * .18) % 1.2 + 1.2) % 1.2 / 1.2, k = u < .4 ? u / .4 : u < .8 ? 2 - u / .4 : 0; return `<i style="left:${x}px;top:${y - 2 * k}px;width:${w}px;height:${w}px;opacity:${.3 + .7 * k}"></i>` }).join('')
+}
+
+// ---- the window on the app and what it shows: [time to arrive by, seconds the move takes, x, y, w, h, radius, centre x, centre y, zoom]
+const WIDE = [240, 206, 1440, 810, 16, 720, 405, 1], PAGE = [120, 216, 1680, 780, 18]
+const chatAt = (y) => [...PAGE, 1040, Math.max(186, Math.min(624, y)), 2.1]
+const VIEWS = [[0, 1, ...WIDE], [C.mode, .8, ...PAGE, 760, 223, 1.75], [C.mark, .8, ...PAGE, 628, 330, 1.75], [C.marks[1][0] - .7, .7, ...PAGE, 628, 470, 1.75], [C.ask, .8, ...chatAt(999)], [C.sent + .15, .55, ...chatAt(0)], [C.back, .8, ...PAGE, 840, 330, 1.4],
+  [C.review, .7, ...PAGE, 628, 560, 1.75], [C.shut, .6, ...PAGE, 628, 330, 1.75], [C.unslop, .7, ...PAGE, 628, 590, 2.1], [C.look, .65, ...chatAt(META.told[1] + 30)], [C.return, .7, ...PAGE, 628, 590, 2.1],
+  [C.file, .7, 360, 216, 1200, 800, 18, 628, 372, 1.6]]
+function view(t) {
+  let v = VIEWS[0].slice(2)
+  for (const [at, d, ...to] of VIEWS.slice(1)) { const x = io(p(t, at, d)); v = v.map((n, i) => (i === 7 ? n * (to[i] / n) ** x : mix(n, to[i], x))) }
+  const [x, y, w, h, r, cx, cy, z] = v
+  return { x, y: y + (1 - pop(t, C.app)) * 200, w, h, r, z, left: w / 2 - cx * z, top: h / 2 - cy * z }
+}
+function app(t) {
+  const v = view(t), win = $('#win'), gone = t >= C.agents ? 1 : 0
+  Object.assign(win.style, { left: v.x + 'px', top: v.y + 'px', width: v.w + 'px', height: v.h + 'px', borderRadius: v.r + 'px', boxShadow: `0 24px 70px rgba(20,24,30,.16), 0 0 0 1px rgba(20,24,30,.08)` })
+  $('#cam').style.transform = `translate(${v.left}px,${v.top}px) scale(${v.z})`
+  show(win, t < C.app ? 0 : 1 - gone)
+  let now = 0
+  states.forEach(([at], i) => { if (t >= at) now = i })
+  imgs.forEach((im, i) => show(im, i === now ? 1 : 0))
+  for (const k of typing) { const n = Math.floor((t - k.at) / k.each); k.imgs.forEach((im, i) => show(im, t < k.until && n >= 0 && i === Math.min(n, k.imgs.length - 1) ? 1 : 0)) }
+  working(t, states[now][1])
+  // The page, wiped away to show the file it is.
+  const x = soft(p(t, C.wipe[0], C.wipe[1] - C.wipe[0])), sw = $('#sweep')
+  $('#raw').style.clipPath = `inset(0 0 0 ${(1 - x) * 100}%)`
+  show($('#raw'), x > 0 && !gone ? 1 : 0)
+  sw.style.left = 1560 - 1200 * x + 'px'; show(sw, gone ? 0 : p(t, C.wipe[0] - .15, .12) * (1 - p(t, C.wipe[1], .2)))
+  return v
+}
+
+// ---- the pointer, in the app's own coordinates
+const mid = (b) => [b[0] + b[2] / 2, b[1] + b[3] / 2]
+const S = META.select, M = META.marks
+const across = (at, m) => [[at[0], [m[0], m[1]]], [at[1], [m[2], m[3]]]]
+const stops = [[C.mode + .1, [820, 330]], [C.pill, mid(META.pill)], [C.pick, mid(META.pick)], [C.mark + .1, [900, 330]], ...M.flatMap((m, i) => across(C.marks[i], m)), [C.draft, mid(META.commentButton)], [C.commented, [900, 560]], [C.ask + .7, [META.composer[0] + 150, META.composer[1] + 45]], [C.sent, mid(META.send)], [C.sent + .9, [1330, 330]],
+  [C.card, mid(META.shots['b-done'].talk[0])], [C.shut, [860, 560]], ...META.clicks.map((k, i) => [C.clicks[i], mid(META.shots[i ? `e-${i}` : 'd-shut'][k][0])]),
+  ...across(C.select, S), [C.bubble, mid(META.bubble)], [C.chip, mid(META.chip)], [C.look + .7, [1330, META.told[1] + 90]], [C.take, mid(META.shots['34-change'].yes[0])], [C.take + .6, [900, 700]]]
+const drags = [...C.marks.map((m) => m[1]), C.select[1]]
+const pressed = [C.pill, C.pick, C.draft, C.ask + .7, C.sent, C.card, ...C.clicks.slice(0, META.clicks.length), C.bubble, C.chip, C.take]
+function pointer(t, v) {
+  let [x, y] = stops[0][1]
+  for (let i = 1; i < stops.length; i++) {
+    const [at, to] = stops[i], d = Math.min(drags.includes(at) ? .5 : .55, at - stops[i - 1][0] - .05)
+    const m = soft(p(t, at - d - .04, d)); x = mix(x, to[0], m); y = mix(y, to[1], m)
+  }
+  const sx = v.x + v.left + x * v.z, sy = v.y + v.top + y * v.z
+  const press = Math.max(0, ...pressed.map((at) => 1 - Math.abs(clamp((t - at + .1) / .2) * 2 - 1)))
+  const c = $('#cursor')
+  c.style.transform = `translate(${sx - 8}px,${sy - 5}px) scale(${1.15 - .18 * press})`
+  show(c, p(t, C.mode + .3, .3) * (1 - p(t, C.file - .3, .3)))
+  const hit = pressed.findLast((at) => t >= at), q = hit ? p(t, hit, .45) : 1
+  const ring = $('#ring'); ring.style.transform = `translate(${sx}px,${sy}px) scale(${.35 + out(q) * .9})`; show(ring, q < 1 ? (1 - q) * .8 : 0)
+}
+
+// ---- captions
+const CAPS = [
+  [C.app + .1, C.mode - .05, '@2ndraft', 58], [C.mode + .1, C.mark - .05, 'Track your changes.', 66], [C.mark + .1, C.ask - .05, 'Edit and comment.', 66], [C.ask + .1, C.back - .05, 'Ask for another pass.', 66], [C.back + .15, C.review - .05, '#Green is you. Blue is your agent.', 66],
+  [C.review + .1, C.shut - .05, 'Comments get answers.', 66], [C.shut + .1, C.reject - .1, 'Accept.', 66], [C.reject, C.unslop - .1, 'Reject.', 66], [C.unslop + .1, C.file - .1, 'Unslop.', 66], [C.file + .15, C.agents, 'Just Markdown.', 66],
+].map(([a, b, text, top]) => {
+  const el = document.createElement('div'); el.className = 'cap'; el.style.top = top + 'px'; if (top > 400) el.style.fontSize = '210px'
+  if (text[0] === '@') { const l = document.createElement('span'); l.className = 'logo'; l.innerHTML = LOGO; el.append(l); text = text.slice(1) }
+  const hue = text[0] === '#' ? { Green: '#13795b', Blue: 'var(--a)' } : {}
+  for (const w of text.replace('#', '').match(/\S+\s*/g)) { const s = document.createElement('span'); s.textContent = w; s.style.color = hue[w.trim()] ?? ''; el.append(s) }
+  document.body.append(el)
+  return { a, b, el }
+})
+function captions(t) {
+  for (const { a, b, el } of CAPS) {
+    const cut = b === Math.round(b * 2) / 2 || b === C.app - .02 // on the beat: gone at once
+    const on = t >= a && t < b + (cut ? 0 : .15)
+    show(el, on ? (cut ? 1 : 1 - p(t, b, .12)) : 0)
+    if (on) [...el.children].forEach((s, i) => { const x = out(p(t, a - .06 + i * .055, .24)); s.style.opacity = x; s.style.transform = `translateY(${(1 - x) * 40}px)` })
+  }
+}
+
+// ---- the opening: a sentence, then each part of it lit as its picture comes
+const SAID = [['If you ', 0], ['hate Word', 1], [' and ', 0], ['Google Docs', 2], [', ', 0], ['this is for you.', 0]]
+const said = []
+SAID.forEach(([s, g]) => s.split(/(?<= )/).forEach((text) => {
+  // A comma belongs to the word before it, in one piece.
+  if (/^\S/.test(text) && said.length && !/\s$/.test(said.at(-1).text)) said.at(-1).text += text
+  else if (text.trim()) said.push({ text, g })
+  else said.at(-1).text += text
+}))
+let LINE
+function buildLine() {
+  const place = (list, size, lead, width, top) => {
+    const box = document.createElement('p'); Object.assign(box.style, { fontSize: size + 'px', lineHeight: lead + 'px', width: width + 'px', left: (1920 - width) / 2 + 'px' }); $('#line').append(box)
+    const spans = list.map((w) => { const s = document.createElement('span'); s.textContent = w.text; box.append(s); return s })
+    const h = box.getBoundingClientRect().height, y0 = top ?? (1080 - h) / 2
+    const at = new Map(list.map((w, i) => { const b = spans[i].getClientRects()[0], line = Math.round((b.y + b.height / 2 - box.getBoundingClientRect().y - lead / 2) / lead); return [w, { x: b.x, y: y0 + line * lead + (lead - 1.18 * size) / 2, z: size / 100 }] }))
+    box.remove()
+    return at
+  }
+  LINE = [place(said, 108, 128, 1720), place(said, 66, 78, 1720 * 66 / 108, 66)]
+  for (const w of said) { w.el = document.createElement('b'); w.el.textContent = w.text; $('#line').append(w.el) }
+}
+function opening(t) {
+  show($('#line'), t < C.app - .02 ? 1 : 0)
+  const lit = t < C.word ? 0 : t < C.docs ? 1 : 2, since = [0, C.word, C.docs][lit]
+  const up = io(p(t, C.word - .35, .5))
+  for (const w of said) {
+    const [a, b] = LINE.map((l) => l.get(w)), at = {}
+    for (const k of ['x', 'y', 'z']) at[k] = mix(a[k], b[k], up)
+    w.el.style.transform = `translate(${at.x}px,${at.y}px) scale(${at.z})`
+    // Ink for the part being shown, grey for the rest.
+    const x = p(t, since, .15), was = lit <= 1 || w.g === lit - 1 ? 1 : 0, is = !lit || w.g === lit ? 1 : 0
+    w.el.style.color = `color-mix(in srgb, var(--ink) ${mix(was, is, x) * 100}%, #a9a9a9)`
+  }
+}
+
+// ---- the agents, and the name
+const NAMES = ['Claude Code', 'Codex', 'Pi', 'Kimi Code', 'Antigravity']
+const slot = $('#agents .slot')
+const ICONS = ['claude.png', 'codex.png', 'pi.svg', 'kimi.png', 'agy.png']
+NAMES.forEach((n, i) => { const s = document.createElement('span'); s.innerHTML = `<img src="../src/assets/agents/${ICONS[i]}">${n}`; s.style.display = 'inline-block'; slot.append(s) })
+function ending(t) {
+  show($('#agents'), t >= C.agents && t < C.end ? 1 : 0)
+  let n = -1
+  C.names.forEach((at, i) => { if (t >= at) n = i })
+  ;[...slot.children].forEach((s, i) => { s.style.display = i === n ? 'inline-block' : 'none' })
+  slot.style.width = n < 0 ? '0px' : mix(n ? W.n[n - 1] : 0, W.n[n], out(p(t, C.names[n], .16))) + 'px'
+  const on = t >= C.end ? 1 : 0
+  show($('#end'), on)
+  const ins = out(p(t, C.insert, .35)), ok = soft(p(t, C.accept, .4)), d = $('#d1'), i2 = $('#i2')
+  d.style.width = W.d * (1 - ok) + 'px'; d.style.opacity = 1 - ok
+  d.style.color = `color-mix(in srgb, var(--ink-3) ${p(t, C.strike, .3) * 100}%, var(--ink))`
+  d.querySelector('i').style.transform = `scaleX(${out(p(t, C.strike, .35))})`
+  i2.style.width = W.i * ins + 'px'
+  i2.style.color = `color-mix(in srgb, var(--a) ${100 - ok * 100}%, var(--ink))`
+  i2.style.background = `rgba(220,241,249,${1 - ok})`
+  i2.style.boxShadow = `inset 0 -9px 0 rgba(0,108,150,${1 - ok})`
+  const ic = $('#icon'), k = p(t, C.accept + .1, .55), s = k ? 1 + 1.9 * (k - 1) ** 3 + .9 * (k - 1) ** 2 : 0
+  ic.style.transform = `scale(${Math.max(0, s)})`; show(ic, p(t, C.accept + .1, .15))
+  for (const [id, at] of [['#t1', C.tagline]]) { const x = out(p(t, at, .4)); show($(id), x); $(id).style.transform = `translateY(${(1 - x) * 24}px)` }
+}
+let W
+
+// ---- what it is like elsewhere, and the asking
+const TEXT = 'Most people walk past pigeons without a second look. That is a mistake. They are descended from rock doves, birds of sea cliffs, and to a pigeon an office block is simply a very good cliff.'
+const TOOLS = ['File', 'Home', 'Insert', 'Draw', 'Design', 'Layout', 'References', 'Mailings', 'Review', 'View', 'B', 'I', 'U', 'ab', 'x₂', 'x²', 'Aa', 'A▾', '¶', '≡', '☰', '↕', '▦', 'Styles', 'Heading 1', 'Heading 2', 'No Spacing', 'WordArt', 'SmartArt', 'Drop Cap', 'Equation', 'Ω Symbol', 'Margins', 'Breaks', 'Hyphenation', 'Watermark', 'Page Borders', 'Citations', 'Mail Merge', 'Envelopes', 'Labels', 'Macros']
+$('#g1').innerHTML = Array.from({ length: 13 }, (_, r) => `<div class="row">${Array.from({ length: 22 }, (_, i) => `<b>${TOOLS[(r ? r * 13 + i * (r % 2 ? 1 : 5) : i) % TOOLS.length]}</b>`).join('')}</div>`).join('') + `<div class="sheet">${TEXT}</div>`
+const CROWD = [['Pigeon', '#d1477a', 300, 130], ['Walrus', '#2f7fd1', 900, 80], ['Moose', '#3a9a5b', 620, 250], ['Badger', '#8a55d0', 1080, 220], ['Llama', '#d98324', 170, 300], ['Otter', '#0f97a0', 780, 380], ['Goose', '#c0392b', 420, 430], ['Ferret', '#5661c9', 1090, 400], ['Newt', '#76851d', 210, 500], ['Yak', '#a34f9c', 730, 130]]
+$('#g2').innerHTML = `<div class="sheet" style="font-size:42px;line-height:78px;padding-top:70px">${TEXT}</div>` + CROWD.map(([n, c]) => `<div class="who"><svg viewBox="0 0 24 24"><path d="M4 2v18l5-5h8z" fill="${c}"/></svg><span style="background:${c}">Anonymous ${n}</span></div>`).join('')
+const pop = (t, at) => { const x = p(t, at, .3); return 1 - (1 - x) ** 3 + .12 * Math.sin(Math.PI * x) * (1 - x) }
+function gags(t) {
+  const one = (id, a, b) => { const on = t >= a && t < b, el = $(id); show(el, on ? 1 : 0); el.style.transform = `translateY(${a ? (1 - pop(t, a)) * 260 : 0}px)`; return on }
+  if (one('#g1', C.word, C.docs)) $('#g1').querySelectorAll('.row').forEach((r, i) => { const x = i < 2 ? 1 : pop(t, C.word + .15 + (i - 2) * .1); r.style.height = 64 * x + 'px'; r.style.borderBottomWidth = x ? '1px' : 0 })
+  if (one('#g2', C.docs, C.app)) $('#g2').querySelectorAll('.who').forEach((w, i) => {
+    const [, , x, y] = CROWD[i], at = C.docs + .1 + i * .11, m = out(p(t, at, .45)), side = i % 2 ? 1500 : -300
+    w.style.transform = `translate(${mix(side, x, m) + 46 * Math.sin(t * 3.1 + i * 2)}px,${mix(y + 200, y, m) + 30 * Math.cos(t * 3.7 + i)}px)`
+  })
+}
+window.ready = (async () => {
+  await document.fonts.ready
+  buildLine()
+  await Promise.all([...slot.querySelectorAll('img')].map((i) => i.decode()))
+  $('#icon').innerHTML = LOGO
+  const n = [...slot.children].map((s) => s.getBoundingClientRect().width)
+  W = { n, d: $('#d1').getBoundingClientRect().width, i: $('#i2').getBoundingClientRect().width }
+  const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;')
+  $('#raw pre').innerHTML = META.markdown.split('\n').map((l) => (l[0] === '#' ? `<span class="h">${esc(l)}</span>` : esc(l))).join('\n')
+  await Promise.all([...document.querySelectorAll('#stills img')].map((i) => i.decode()))
+})()
+window.seek = (t) => { const v = app(t); pointer(t, v); opening(t); captions(t); ending(t); gags(t) }
+// Opened by hand: plays, with the sound if it is there.
+if (!navigator.webdriver) ready.then(() => { const t0 = performance.now(); (function f() { seek(((performance.now() - t0) / 1000) % C.length); requestAnimationFrame(f) })() })
+</script>
