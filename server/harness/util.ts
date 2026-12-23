@@ -123,11 +123,13 @@ export function userText(raw: string): { text: string; selection?: string; doc?:
   // The app's note on a message, under its current name and its earlier one.
   const ctx = /<(second_draft|doodle|editor_context)>[\s\S]*?<\/\1>/.exec(s)
   if (ctx) {
-    const sel = /<selection>\n?([\s\S]*?)\n?<\/selection>/.exec(ctx[0])
-    if (sel) selection = clip(sel[1], 280)
+    const sel = /<(selected_text|selection)>\n?([\s\S]*?)\n?<\/\1>/.exec(ctx[0])
+    if (sel) selection = clip(sel[2], 280)
     const open = /^(?:In view|Open document): (.+?) · your edits/m.exec(ctx[0])
     if (open && !open[1].startsWith('/')) doc = open[1]
     s = s.replace(ctx[0], '')
+    // To the last closing tag, so that one in the user's own words stays.
+    s = s.replace(/<(user_message|comment)(?: id="[^"]*")?>\n?([\s\S]*)\n?<\/\1>/, (_, _tag, said) => said)
   }
   // How Codex and Pi write down an image that came with the message.
   const bare = s.replace(/<image name=[^>]*>\s*(<\/image>)?|<file name="[^"]*\.(png|jpg|gif|webp)">[^<]*<\/file>/g, '')

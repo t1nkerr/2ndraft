@@ -140,6 +140,36 @@ test('a name given here never reaches the agent', async () => {
   w.close()
 })
 
+test('an agent is told what is open by its full path, and which comment to answer', async () => {
+  const w = await connect(app)
+  for (const path of ['First.md', 'crlf.md']) w.send({ t: 'open', path })
+  await w.next('opened', (m) => m.path === 'crlf.md')
+  w.send({ t: 'chat.open', tab: 't1', fresh: true, agent: 'codex' })
+  let { session } = await w.next('chat.state')
+  const told = async (more: object) => {
+    w.send({ ...chatSend(session.id, 'SHOW'), path: 'First.md', others: ['crlf.md'], selection: { text: 'First', block: '' }, ...more })
+    // The editor is asked for the text of the document in view.
+    const { id } = await w.next('rpc', (m) => m.method === 'getMarkdown')
+    w.send({ t: 'rpc.result', id, ok: true, result: { markdown: '# First\n' } })
+    const done = await w.next('chat.state', (m) => !m.chat.running && m.chat.messages.at(-1)?.role === 'assistant' && m.chat.messages.length > seen)
+    session = done.session
+    seen = done.chat.messages.length
+    return JSON.parse((done.chat.messages.at(-1)!.parts![0] as any).text).prompt as string
+  }
+  let seen = 1
+  const first = await told({})
+  assert.ok(first.endsWith(`\nIn view: ${file('First.md')}\n<selected_text>\nFirst\n</selected_text>\n</second_draft>\n\n<user_message>\nSHOW\n</user_message>`), first)
+  assert.equal(
+    await told({ kind: 'comment', thread: 'c1' }),
+    `<second_draft>\nIn view: ${file('First.md')}\n<selected_text>\nFirst\n</selected_text>\nThe user left the comment below on the selected text. Answer under it, not in the chat: use the comment tool with reply_to "c1".\n</second_draft>\n\n<comment id="c1">\nSHOW\n</comment>`,
+  )
+  // What the user did with its suggestions is said once.
+  const event = { action: 'accepted', by: 'codex', doc: 'First.md', deleted: 'a', inserted: 'b' }
+  assert.match(await told({ events: [event, { ...event, action: 'rejected' }] }), /\nSince your last turn: the user accepted 1 of your suggestions; the user rejected 1 of your suggestions\n/)
+  assert.doesNotMatch(await told({}), /Since your last turn/)
+  w.close()
+})
+
 test('stopping an agent stops what it started', async () => {
   const w = await connect(app)
   w.send({ t: 'chat.open', tab: 't1', fresh: true, agent: 'codex' })
@@ -238,5 +268,9 @@ test('keeps settings, and turns down what is not one', async () => {
 test('leaves hidden instructions out when a session is read back', () => {
   const note = '<second_draft>\nIn view: a.md\n<instructions>\nShort words.\n</instructions>\n</second_draft>\n\nHouse style'
   assert.equal(userText(note)?.text, 'House style')
+  const sent = (tag: string, end: string) => userText(`<second_draft>\nIn view: /a.md\n<selected_text>\nOne\n</selected_text>\n</second_draft>\n\n<${tag}>\nWhy </user_message> here?\n</${end}>`)
+  for (const [tag, end] of [['user_message', 'user_message'], ['comment id="c1"', 'comment']]) assert.deepEqual(sent(tag, end), { text: 'Why </user_message> here?', selection: 'One', doc: undefined })
+  // As it was written before.
+  assert.equal(userText('<second_draft>\n<selection>\nOne\n</selection>\n</second_draft>\n\nWhy?')?.selection, 'One')
   assert.equal(userText('Check this\n\n(Left as a comment on the selected text. Answer there: comment, reply_to x.)')?.text, 'Check this')
 })

@@ -1,6 +1,6 @@
 import { createDocument, type Editor } from '@tiptap/core'
 import type { Node as PMNode } from '@tiptap/pm/model'
-import type { EditorState, Transaction } from '@tiptap/pm/state'
+import { EditorState, type Transaction } from '@tiptap/pm/state'
 import { applySuggestion, applySuggestions, revertSuggestion, revertSuggestions } from '../vendor/suggest-changes/index.js'
 import type { Author, EditMode, SuggestionInfo } from '../../shared/types'
 import { diffDocs } from './diff'
@@ -220,6 +220,86 @@ export function collectSuggestions(doc: PMNode): Suggestion[] {
     return { ...s, kind: s.deleted && s.inserted ? ('replace' as const) : s.deleted ? ('delete' as const) : ('insert' as const) }
   })
   return out.sort((a, b) => a.from - b.from)
+}
+
+const ROOM = 80
+/** The end or the start of a text, cut between words where there are spaces near. */
+const tail = (t: string) => (t.length > ROOM ? '…' + t.slice(-ROOM).replace(/^\S{0,20}\s+/, '') : t)
+const start = (t: string) => (t.length > ROOM ? t.slice(0, ROOM).replace(/\s+\S{0,20}$/, '') + '…' : t)
+/** Words, spaces and signs one by one, Markdown's own together; Chinese and Japanese a character at a time. */
+const WORDS = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]|(?:(?![\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])[\p{L}\p{N}])+|\s+|#+|[*_~`]+|./gu
+
+/** How much two lists have in common at the start, and then at the end. */
+function shared<T>(a: T[], b: T[]): [number, number] {
+  let head = 0
+  while (head < a.length && head < b.length && a[head] === b[head]) head++
+  let end = 0
+  while (end < a.length - head && end < b.length - head && a[a.length - 1 - end] === b[b.length - 1 - end]) end++
+  return [head, end]
+}
+
+/** One piece of Markdown turned into another: what goes and what comes in tags, with a little of what is around it. Null when they are the same. */
+export function showChange(before: string, after: string): string | null {
+  if (before === after) return null
+  const a = before.split('\n')
+  const b = after.split('\n')
+  const [head, end] = shared(a, b)
+  const out = a.slice(head, a.length - end)
+  const into = b.slice(head, b.length - end)
+  if (out.length === 1 && into.length === 1 && out[0] && into[0]) {
+    const x = out[0].match(WORDS)!
+    const y = into[0].match(WORDS)!
+    const [h, e] = shared(x, y)
+    const gone = x.slice(h, x.length - e).join('')
+    const come = y.slice(h, y.length - e).join('')
+    return tail(x.slice(0, h).join('')) + (gone && `<deleted>${gone}</deleted>`) + (come && `<inserted>${come}</inserted>`) + start(x.slice(x.length - e).join(''))
+  }
+  // Whole lines: the line before says where, or at the top the one after.
+  const near = a.slice(0, head).findLast((l) => l.trim())
+  const next = near === undefined ? a.slice(a.length - end).find((l) => l.trim()) : undefined
+  const lines = (tag: string, l: string[]) => {
+    const text = l.join('\n').replace(/^\n+|\n+$/g, '')
+    return text && `<${tag}>\n${text}\n</${tag}>`
+  }
+  return [near && tail(near), lines('deleted', out), lines('inserted', into), next && start(next)].filter(Boolean).join('\n')
+}
+
+/** A suggestion as an agent is shown it: in the Markdown, everything else taken as accepted. */
+export function showSuggestion(editor: Editor, doc: PMNode, s: Suggestion): string {
+  // Only the blocks it is in, and the one before.
+  const first = Math.max(0, doc.resolve(s.from).index(0) - 1)
+  const last = doc.resolve(s.to).indexAfter(0)
+  const state = EditorState.create({ doc: doc.type.create(null, Array.from({ length: Math.max(1, last - first) }, (_, i) => doc.child(first + i))) })
+  let without = state
+  revertSuggestion(s.id)(state, (tr: Transaction) => (without = state.apply(tr)))
+  const shown = showChange(serializeDoc(editor, proposed(without).doc), serializeDoc(editor, proposed(state).doc))
+  // A blank line, say, which Markdown has no way to write.
+  return shown ?? (s.kind === 'format' || s.kind === 'move' ? 'A change the Markdown does not show.' : [s.deleted && '<deleted>(blank)</deleted>', s.inserted && '<inserted>(blank)</inserted>'].filter(Boolean).join(''))
+}
+
+/** The text a comment is on, as an agent is shown it: in its paragraph, as that reads now. */
+export function showCommented(doc: PMNode, quote: string, at?: { from: number; to: number }): string {
+  const marked = `<selected_text>${quote}</selected_text>`
+  const lost = `${marked}\nThis text is no longer in the document.`
+  if (!at || at.to <= at.from) return lost
+  const $from = doc.resolve(at.from)
+  const goes = (n: PMNode) => n.marks.some((m) => m.type.name === 'deletion')
+  for (let d = $from.depth; d > 0; d--) if (goes($from.node(d))) return `${marked}\nA tracked change deletes this text.`
+  if (!$from.parent.isTextblock || !$from.sameParent(doc.resolve(at.to))) return marked
+  const text = ['', '', '']
+  $from.parent.forEach((node, offset) => {
+    if (goes(node)) return
+    const pos = $from.start() + offset
+    const said = node.isText ? node.text! : node.type.name === 'hardBreak' ? ' ' : `[${node.type.name}]`
+    if (!node.isText) return void (text[pos < at.from ? 0 : pos < at.to ? 1 : 2] += said)
+    const cut = (a: number, b: number) => said.slice(Math.max(0, a - pos), Math.max(0, b - pos)).replace(ZWSP, '')
+    text[0] += cut(pos, at.from)
+    text[1] += cut(Math.max(pos, at.from), at.to)
+    text[2] += cut(Math.max(pos, at.to), pos + node.nodeSize)
+  })
+  if (!text[1].trim()) return `${marked}\nA tracked change deletes this text.`
+  const same = (t: string) => t.replace(/\s+/g, ' ').trim()
+  return `${tail(text[0])}<selected_text>${text[1]}</selected_text>${start(text[2])}` + (same(text[1]) === same(quote) ? '' : `\nWhen the comment was made, the selected text was: ${quote}`)
 }
 
 export function resolveSuggestion(editor: Editor, id: string, action: 'accept' | 'reject'): boolean {

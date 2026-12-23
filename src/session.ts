@@ -17,6 +17,7 @@ import type {
   ServerMsg,
   SessionMeta,
   Sidecar,
+  ReviewState,
 } from '../shared/types'
 import {
   applyMarkdown,
@@ -26,6 +27,8 @@ import {
   parseMarkdown,
   resolveAllSuggestions,
   resolveSuggestion,
+  showCommented,
+  showSuggestion,
   splitFrontmatter,
   type Suggestion,
 } from './editor/doc'
@@ -353,11 +356,18 @@ export class Doc extends Store {
         if (p.resolve) this.resolveComment(p.id)
         return { ok: true }
       }
-      case 'reviewState':
+      case 'reviewState': {
+        const { doc } = editor.state
+        const places = commentPlaces(editor.state)
         return {
-          suggestions: collectSuggestions(editor.state.doc).map(({ from, to, ts, ...s }) => s),
-          comments: this.snapshot.comments.filter((c) => !c.resolved),
-        }
+          suggestions: collectSuggestions(doc).map((s) => ({ id: s.id, author: s.author, shown: showSuggestion(editor, doc, s) })),
+          comments: this.snapshot.comments
+            .filter((c) => !c.resolved)
+            .map((c) => ({ id: c.id, at: places.get(c.id), shown: showCommented(doc, c.quote, places.get(c.id)), messages: [c, ...c.replies].map(({ author, text }) => ({ author, text })) }))
+            .sort((a, b) => (a.at?.from ?? Infinity) - (b.at?.from ?? Infinity))
+            .map(({ at, ...c }) => c),
+        } satisfies ReviewState
+      }
       case 'resolveSuggestions': {
         let count = 0
         if (Array.isArray(p.ids)) for (const id of p.ids) count += resolveSuggestion(editor, id, p.action) ? 1 : 0
@@ -372,20 +382,23 @@ export class Doc extends Store {
 
   // ---------- suggestions ----------
 
-  private tell(s: Suggestion, action: 'accept' | 'reject') {
+  /** `doc` is the document as it was with the suggestion in it. */
+  private tell(doc: PMNode, s: Suggestion, action: 'accept' | 'reject') {
     if (isAgent(s.author))
-      this.session.events.push({ action: action === 'accept' ? 'accepted' : 'rejected', by: s.author, doc: this.path, deleted: s.deleted, inserted: s.inserted })
+      this.session.events.push({ action: action === 'accept' ? 'accepted' : 'rejected', by: s.author, doc: this.path, shown: showSuggestion(this.editor!, doc, s) })
   }
 
   /** Accept or reject, remembering what happened to an agent's suggestions so it can learn from it. */
   resolve(s: Suggestion, action: 'accept' | 'reject') {
-    if (this.editor && resolveSuggestion(this.editor, s.id, action)) this.tell(s, action)
+    const doc = this.editor?.state.doc
+    if (doc && resolveSuggestion(this.editor!, s.id, action)) this.tell(doc, s, action)
   }
 
   /** Everything pending, or with `agents` only what agents proposed. */
   resolveAll(action: 'accept' | 'reject', agents = false) {
     if (!this.editor) return
-    for (const s of collectSuggestions(this.editor.state.doc)) this.tell(s, action)
+    const { doc } = this.editor.state
+    for (const s of collectSuggestions(doc)) this.tell(doc, s, action)
     resolveAllSuggestions(this.editor, action, agents ? isAgent : undefined)
   }
 
@@ -489,7 +502,7 @@ export class Doc extends Store {
         path: this.path,
         kind: 'comment',
         selection: { text: thread.quote, block: '' },
-        instruction: `Left as a comment on the selected text. Answer there: comment, reply_to ${thread.id}.`,
+        thread: thread.id,
       },
       this.session.chatWith(agent),
     )
@@ -505,7 +518,8 @@ export interface Ask {
   path: string | null
   kind?: ChatMessage['kind']
   selection?: SelectionContext
-  instruction?: string
+  /** The comment it was written in. */
+  thread?: string
 }
 
 export interface ChatTab {
@@ -888,7 +902,7 @@ export class Session extends Store {
       others: this.docs.map((d) => d.path).filter((p) => p !== a.path),
       text: a.text,
       images: a.images,
-      instruction: a.instruction,
+      thread: a.thread,
       kind: a.kind ?? 'chat',
       selection: a.selection,
       model: this.models[c.agent] || undefined,

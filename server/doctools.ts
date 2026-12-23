@@ -3,7 +3,7 @@ import type express from 'express'
 import { z } from 'zod'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
-import type { AgentId, CommentThread, EditMode, ReviewEvent, SuggestionInfo } from '../shared/types'
+import type { AgentId, EditMode, ReviewEvent, ReviewState } from '../shared/types'
 
 /**
  * The tools an agent uses to work on the folder's documents: read it, change it as
@@ -23,6 +23,8 @@ export interface DocTool {
 
 export interface DocHandle {
   name: string
+  /** Its full path. */
+  path: string
   /** It did not exist until this call. */
   created: boolean
   /** Ask the editor showing the document to do something. */
@@ -43,7 +45,7 @@ export interface DocContext {
   takeEvents(doc: string): ReviewEvent[]
 }
 
-const PATH = z.string().optional().describe('A Markdown document, relative to the folder. Left out: the one in view.')
+const PATH = z.string().optional().describe('The path of a Markdown document, in full or relative to the folder. Left out: the one in view.')
 
 const EDIT = z.object({
   old_string: z.string().describe('Exact text to replace. Empty means: append to the end.'),
@@ -78,16 +80,20 @@ function safeJson(s: string): unknown {
 
 const text = (t: string, isError = false): ToolResult => ({ content: [{ type: 'text', text: t }], isError })
 
-/** What stands beside the text: suggestions nobody has settled, open comments, and what the user did with the agent's last ones. */
-function beside(state: { suggestions: SuggestionInfo[]; comments: CommentThread[] }, events: ReviewEvent[]): string {
-  const cut = (s: string) => (s.length > 200 ? s.slice(0, 199) + '…' : s)
-  const change = (e: { deleted: string; inserted: string }) => (e.deleted && e.inserted ? `“${cut(e.deleted)}” → “${cut(e.inserted)}”` : e.inserted ? `add “${cut(e.inserted)}”` : `delete “${cut(e.deleted)}”`)
-  const out: string[] = []
+/** A document as an agent reads it: its text, then what stands beside it. Each kind of thing has a tag of its own. */
+export function reading(path: string, markdown: string, state: ReviewState, events: ReviewEvent[]): string {
+  const out = [`<document path="${path}">\n${markdown.replace(/\n$/, '')}\n</document>`]
+  if (!markdown.trim()) out.push('The document is empty.')
   if (state.comments.length)
-    out.push('Open comments:', ...state.comments.map((c) => [`- [${c.id}] on “${cut(c.quote)}”`, ...[c, ...c.replies].map((m) => `    ${m.author}: ${m.text}`)].join('\n')))
-  if (state.suggestions.length) out.push('Suggestions waiting for the user (the text above has them applied):', ...state.suggestions.map((s) => `- [${s.id}] by ${s.author}: ${s.kind === 'move' || s.kind === 'format' ? `${s.kind} “${cut(s.inserted)}”` : change(s)}`))
-  if (events.length) out.push('What the user did with your earlier suggestions:', ...events.slice(-40).map((e) => `- ${e.action}: ${change(e)}`))
-  return out.join('\n')
+    out.push(
+      ['<comments>', ...state.comments.map((c) => [`<comment id="${c.id}">`, c.shown, ...c.messages.map((m) => `<message by="${m.author}">${m.text}</message>`), '</comment>'].join('\n')), '</comments>'].join('\n'),
+    )
+  if (state.suggestions.length)
+    out.push(
+      ['<tracked_changes>', 'Waiting for the user to accept or reject. The document above reads as if all were accepted.', ...state.suggestions.map((s) => `<change id="${s.id}" by="${s.author}">\n${s.shown}\n</change>`), '</tracked_changes>'].join('\n'),
+    )
+  if (events.length) out.push(['<settled_changes>', 'Changes of yours the user has accepted or rejected since you last read this.', ...events.slice(-40).map((e) => `<${e.action}>\n${e.shown}\n</${e.action}>`), '</settled_changes>'].join('\n'))
+  return out.join('\n\n')
 }
 
 export function docTools(ctx: DocContext): DocTool[] {
@@ -102,16 +108,13 @@ export function docTools(ctx: DocContext): DocTool[] {
   return [
     {
       name: 'read_document',
-      description: 'Read a document: its Markdown as it is in the editor now, then its open comments and pending suggestions, if any.',
+      description: 'Read a document: its Markdown as it is in the editor now, then its open comments and tracked changes, if any.',
       shape: { path: PATH },
       handler: guard(async (args) => {
         const doc = await ctx.doc(args.path)
         const { markdown } = await doc.rpc<{ markdown: string }>('getMarkdown')
         doc.setView(markdown)
-        const notes = beside(await doc.rpc('reviewState'), ctx.takeEvents(doc.name))
-        const res = text(markdown || '(The document is empty.)')
-        if (notes) res.content.push({ type: 'text', text: notes })
-        return res
+        return text(reading(doc.path, markdown, await doc.rpc<ReviewState>('reviewState'), ctx.takeEvents(doc.name)))
       }),
     },
     {
@@ -212,7 +215,7 @@ export function docTools(ctx: DocContext): DocTool[] {
       shape: {
         path: PATH,
         action: z.enum(['accept', 'reject']),
-        ids: z.array(z.string()).optional().describe('Suggestion ids from read_document. Left out: all of them.'),
+        ids: z.array(z.string()).optional().describe('The ids of changes, from read_document. Left out: all of them.'),
       },
       handler: guard(async (args) => {
         const doc = await ctx.doc(args.path)

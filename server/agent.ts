@@ -18,11 +18,11 @@ import { clip, isDocTool, toolLabel, uid } from './harness/util'
 
 /** What an agent is told about 2ndraft, once. The tools' own descriptions say the rest. */
 const INTRO_TOOLS =
-  "This chat is in 2ndraft, a writing app: the user has Markdown documents open in an editor beside it. Read, edit and comment on them with the doc tools. The user sees the document, so don't repeat its text in the chat."
+  "This chat is in 2ndraft, a writing app: the user has Markdown documents open in an editor beside it. Read, edit and comment on them with the doc tools."
 
 /** For a harness that cannot be given tools: it edits the file, and the app shows the user what changed. */
 const INTRO_FILES =
-  "This chat is in 2ndraft, a writing app: the user has Markdown documents open in an editor beside it, and sees each edit you make to their files there. Change only what changes; don't rewrite a file. The user sees the document, so don't repeat its text in the chat."
+  "This chat is in 2ndraft, a writing app: the user has Markdown documents open in an editor beside it, and sees each edit you make to their files there. Change only what changes; don't rewrite a file."
 
 const introFor = (h: Harness) => (h.edits === 'files' ? INTRO_FILES : INTRO_TOOLS)
 
@@ -505,7 +505,7 @@ export class ChatManager {
    */
   editing(abs: string): AgentId | null {
     const at = [...this.chats.values()].filter((c) => c.run && !c.run.stopped)
-    // The turn about this very document, else one by an agent that works through files and was told it is open.
+    // The turn about this very document, else one by an agent that works through files while it is open.
     const c = at.find((c) => c.run!.doc === abs) ?? at.find((c) => c.run!.byFile && c.run!.others.includes(abs))
     if (!c) return null
     c.run!.edited(abs, 0)
@@ -516,22 +516,18 @@ export class ChatManager {
    * The note in front of each message: only what the agent cannot find out for
    * itself, which is what is open and what the user is pointing at. The document's text is not sent; the agent reads it when it needs to.
    */
-  private buildContext(abs: string | null, others: string[], chat: Chat, md: string | null, msg: SendMsg, byFile: boolean, intro: string | null) {
+  private buildContext(abs: string | null, chat: Chat, md: string | null, msg: SendMsg, byFile: boolean, intro: string | null) {
     const lines: string[] = []
     if (intro) lines.push(intro)
-    const nameOf = (p: string) => (byFile ? p : within(chat.cwd, p) ?? p)
     if (!abs) lines.push('No document is open.')
-    else {
-      lines.push(`In view: ${nameOf(abs)}`)
-    }
-    if (others.length) lines.push(`Also open: ${others.slice(0, 12).map(nameOf).join(', ')}`)
+    else lines.push(`In view: ${abs}`)
 
-    // What happened since the agent's last turn, in a line. The detail is there for the asking.
-    const news: string[] = []
     const seen = abs ? chat.views[abs] : undefined
-    if (abs && md !== null && seen !== undefined && seen !== md) news.push('the document changed')
+    if (abs && md !== null && seen !== undefined && seen !== md) lines.push('The document in view has changed since you last read it.')
+    // What came with this message, so it is said once. The detail is kept for when the agent reads the document.
+    const news: string[] = []
     chat.events.push(...msg.events)
-    const count = (action: string) => chat.events.filter((e) => e.action === action).length
+    const count = (action: string) => msg.events.filter((e) => e.action === action).length
     if (count('accepted')) news.push(`the user accepted ${count('accepted')} of your suggestions`)
     if (count('rejected')) news.push(`the user rejected ${count('rejected')} of your suggestions`)
     if (news.length) lines.push(`Since your last turn: ${news.join('; ')}`)
@@ -540,13 +536,14 @@ export class ChatManager {
       if (abs && md !== null) chat.views[abs] = md
     }
 
-    if (msg.selection?.text) lines.push(`Selected text:\n<selection>\n${clip(msg.selection.text, 4000)}\n</selection>`)
+    if (msg.selection?.text) lines.push(`<selected_text>\n${clip(msg.selection.text, 4000)}\n</selected_text>`)
     // Asked from a spot in the document with nothing selected: "here" means there.
     else if (msg.kind === 'inline' && msg.selection?.block) lines.push(`The cursor is in the passage that begins: “${clip(msg.selection.block, 160)}”`)
-
-    // In here, not with the message: what is in this note is left out when the session is read back.
-    if (msg.instruction) lines.push(`How the user wants this message carried out:\n<instructions>\n${msg.instruction.replace(/<\/?second_draft>/g, '')}\n</instructions>`)
-    return `<second_draft>\n${lines.join('\n')}\n</second_draft>\n\n${msg.text}`
+    // An agent that works through files has no tool to answer there with.
+    if (msg.thread && !byFile) lines.push(`The user left the comment below on the selected text. Answer under it, not in the chat: use the comment tool with reply_to "${msg.thread}".`)
+    else if (msg.thread) lines.push('The user left the comment below on the selected text.')
+    const [open, close] = msg.thread ? [`<comment id="${msg.thread}">`, '</comment>'] : ['<user_message>', '</user_message>']
+    return `<second_draft>\n${lines.join('\n')}\n</second_draft>\n\n${open}\n${msg.text}\n${close}`
   }
 
   async send(id: string, abs: string | null, others: string[], msg: SendMsg) {
@@ -647,7 +644,7 @@ export class ChatManager {
 
       // A harness with a place for standing instructions gets the introduction there, once and
       // out of sight. The others get it in the note on their first message from here.
-      const prompt = this.buildContext(abs, others, chat, markdown, msg, byFile, !h.ownsInstructions && chat.turns === 0 ? introFor(h) : null)
+      const prompt = this.buildContext(abs, chat, markdown, msg, byFile, !h.ownsInstructions && chat.turns === 0 ? introFor(h) : null)
       let instructions = introFor(h)
       if (chat.agent === 'claude') instructions += agentsMdForClaude(chat.cwd)
       chat.turns++
@@ -661,6 +658,7 @@ export class ChatManager {
           if (!doc) throw new Error('No document is open in the editor. Name one with `path`, relative to the folder.')
           return {
             name: within(chat.cwd, doc) ?? doc,
+            path: doc,
             created,
             rpc: (method, params) => ask(doc, method, params),
             getView: () => (doc in chat.views ? chat.views[doc] : null),

@@ -443,6 +443,43 @@ test('an agent suggests a change, and one click accepts it', async () => {
   await onDisk('Notes.md', (s) => s.includes('The dog sat'))
 })
 
+test('an agent reads the comments and changes in a document in place, as Markdown', async () => {
+  const pane = page.locator('.editor-pane:not(.behind)')
+  fs.writeFileSync(path.join(app.folder, 'Read.md'), 'The team is very ready. The budget is very small.\n\nOld line.\n\n| Item | Cost |\n| --- | --- |\n| Ads | 10 |\n')
+  await page.reload()
+  await page.getByText('Read', { exact: true }).first().click()
+  const note = async (word: string, text: string) => {
+    await pane.getByText(word).first().dblclick({ position: { x: 8, y: 10 } })
+    await pane.locator('.bubble').getByRole('button', { name: /^Comment/ }).click()
+    await page.waitForFunction(() => document.activeElement?.closest('.editor-pane')?.contains(document.activeElement) && /^(TEXTAREA|INPUT)$/.test(document.activeElement.tagName))
+    await page.keyboard.type(text)
+    await page.keyboard.press('Enter')
+    await page.waitForFunction(() => !/^(TEXTAREA|INPUT)$/.test(document.activeElement!.tagName))
+  }
+  await note('The team is', 'which one?')
+  await note('Old line', 'why?')
+  await ask('EDIT ' + JSON.stringify({ edits: [{ old_string: 'budget is very small', new_string: 'budget is **small**' }, { old_string: 'Old line.\n\n', new_string: '' }, { old_string: '| Ads | 10 |', new_string: '| Ads | 15 |' }] }))
+  await onDisk('Read.md', (s) => s.includes('15'))
+  const out = path.join(app.data, 'read.txt')
+  const read = async () => {
+    fs.rmSync(out, { force: true })
+    await ask('READ ' + out)
+    for (let i = 0; i < 100 && !fs.existsSync(out); i++) await page.waitForTimeout(50)
+    return fs.readFileSync(out, 'utf8').replace(/ id="[^"]*"/g, '')
+  }
+  const text = `<document path="${path.join(app.folder, 'Read.md')}">\nThe team is very ready. The budget is **small**.\n\n| Item | Cost |\n| --- | --- |\n| Ads | 15 |\n</document>`
+  const first = '<change by="codex">\nThe team is very ready. The budget is <deleted>very small</deleted><inserted>**small**</inserted>.\n</change>'
+  const rest = '<change by="codex">\nThe team is very ready. The budget is **small**.\n<deleted>\nOld line.\n</deleted>\n</change>\n<change by="codex">\n| Ads | <deleted>10</deleted><inserted>15</inserted> |\n</change>\n</tracked_changes>'
+  const waiting = '<tracked_changes>\nWaiting for the user to accept or reject. The document above reads as if all were accepted.\n'
+  const comments = '<comments>\n<comment>\n<selected_text>The</selected_text> team is very ready. The budget is small.\n<message by="user">which one?</message>\n</comment>\n<comment>\n<selected_text>Old</selected_text>\nA tracked change deletes this text.\n<message by="user">why?</message>\n</comment>\n</comments>'
+  assert.equal(await read(), [text, comments, waiting + first + '\n' + rest].join('\n\n'))
+  await pane.getByRole('button', { name: /^Accept/ }).first().click()
+  // What was accepted is told once.
+  const settled = `<settled_changes>\nChanges of yours the user has accepted or rejected since you last read this.\n${first.replace('<change by="codex">', '<accepted>').replace('</change>', '</accepted>')}\n</settled_changes>`
+  assert.equal(await read(), [text, comments, waiting + rest, settled].join('\n\n'))
+  assert.equal(await read(), [text, comments, waiting + rest].join('\n\n'))
+})
+
 test('rejecting a suggestion leaves the one right beside it', async () => {
   const pane = page.locator('.editor-pane:not(.behind)')
   fs.writeFileSync(path.join(app.folder, 'Side.md'), '| Bird |\n| --- |\n| Dove |\n')

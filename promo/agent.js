@@ -51,7 +51,7 @@ async function answer(prompt) {
       await use('edit_document', { edits: [{ old_string, new_string }] })
       await wait(PACE)
     }
-    await use('comment', { reply_to: /\[([\w-]+)\] on “/.exec(doc)?.[1], text: 'It holds up. A 2004 GPS study caught them taking motorway exits.' })
+    await use('comment', { reply_to: /<comment id="([\w-]+)"/.exec(doc)?.[1], text: 'It holds up. A 2004 GPS study caught them taking motorway exits.' })
     await wait(PACE)
     msg('Kept your edit, added mine, and checked the road claim. It holds up.')
   } else {

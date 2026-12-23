@@ -72,8 +72,8 @@ export interface ReviewEvent {
   /** The agent whose suggestion it was, and the document it was in. */
   by: AgentId
   doc: string
-  deleted: string
-  inserted: string
+  /** The change, as the agent is shown it. */
+  shown: string
 }
 
 export type ChatPart =
@@ -181,6 +181,12 @@ export interface SuggestionInfo {
   inserted: string
 }
 
+/** What stands beside a document's text, each in the words an agent is shown. */
+export interface ReviewState {
+  comments: { id: string; shown: string; messages: { author: Author; text: string }[] }[]
+  suggestions: { id: string; author: Author; shown: string }[]
+}
+
 // ---- WebSocket protocol ----
 
 export type ClientMsg =
@@ -196,8 +202,8 @@ export type ClientMsg =
       others: string[]
       text: string
       images?: string[]
-      /** Extra direction for the AI that is not shown in the chat. */
-      instruction?: string
+      /** The comment this was written in, by its id. */
+      thread?: string
       kind?: 'chat' | 'inline' | 'comment'
       selection?: SelectionContext
       model?: string
