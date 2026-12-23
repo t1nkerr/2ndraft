@@ -4,6 +4,7 @@ import type { EditorState, Transaction } from '@tiptap/pm/state'
 import { applySuggestion, applySuggestions, revertSuggestion, revertSuggestions } from '../vendor/suggest-changes/index.js'
 import type { Author, EditMode, SuggestionInfo } from '../../shared/types'
 import { diffDocs } from './diff'
+import { sameTables, reshape, type TablePlan } from './tableDiff'
 import { TRACK_META, authorOf, focusKey, timeOf, type TrackMeta } from './extensions'
 
 const ZWSP = /​/g
@@ -70,16 +71,43 @@ export function applyMarkdown(
   markdown: string,
   opts: { author: Author; mode: EditMode },
 ): { changes: number } {
-  const { body } = splitFrontmatter(markdown)
-  let target = parseMarkdown(editor, body)
+  return applyDoc(editor, parseMarkdown(editor, splitFrontmatter(markdown).body), opts)
+}
+
+const tablesOf = (doc: PMNode, until = Infinity) => {
+  const out: PMNode[] = []
+  doc.descendants((n, pos) => {
+    if (n.type.name === 'table' && pos < until) out.push(n)
+    return !n.isTextblock
+  })
+  return out
+}
+const tablesBefore = (doc: PMNode, pos: number) => tablesOf(doc, pos).length
+
+/** The same, for a document. What became of the rows and columns of a table can be told; else it is worked out. */
+export function applyDoc(editor: Editor, target: PMNode, opts: { author: Author; mode: EditMode }, told?: { pos: number; plan: TablePlan }): { changes: number } {
+  let current = proposed(editor.state)
+  // First the rows and columns of tables, from the last table up, so that the others have not moved.
+  let changes = 0
+  let last: Transaction | undefined
+  const live = current.tr.mapping.invert()
+  const tables = told ? [{ ...told, to: told.plan.target }] : sameTables(current.doc, target)
+  for (const { pos, plan } of tables.toReversed()) {
+    const done = plan && reshape(editor, live.map(pos, 1), current.doc.nodeAt(pos)!, plan, opts, last)
+    if (!done) continue
+    changes += done.changes
+    last ??= done.tr
+  }
   const state = editor.state
-  const current = proposed(state)
+  const count = tables.map(({ pos }) => tablesBefore(current.doc, pos))
+  if (last) current = proposed(state)
+  const now = tablesOf(current.doc)
   // The editor keeps an empty paragraph at the end to type into; it is not a difference.
   const isBlank = (n: PMNode | null) => !!n && n.type.name === 'paragraph' && n.content.size === 0
   if (isBlank(current.doc.lastChild) && !isBlank(target.lastChild) && target.childCount)
     target = target.copy(target.content.addToEnd(current.doc.lastChild!))
-  const hunks = diffDocs(current.doc, target)
-  if (!hunks.length) return { changes: 0 }
+  const hunks = diffDocs(current.doc, target, new Map(tables.map(({ to }, i) => [now[count[i]], to])))
+  if (!hunks.length) return { changes }
 
   // Hunks are in proposed-document coordinates; map them back onto the live
   // document, which still contains text that pending suggestions delete.
@@ -94,6 +122,7 @@ export function applyMarkdown(
     tr.replace(from, to, h.slice)
   }
   tr.setMeta(TRACK_META, { mode: opts.mode, author: opts.author } satisfies TrackMeta)
+  if (last) tr.setMeta('appendedTransaction', last)
   editor.view.dispatch(tr)
 
   // The result must read exactly like the target. If tracking an unusual
@@ -117,7 +146,7 @@ export function applyMarkdown(
     editor.view.dispatch(fix)
     if (serializeDoc(editor, proposed(editor.state).doc) !== want) loadDoc(editor, target)
   }
-  return { changes: hunks.length }
+  return { changes: changes + hunks.length }
 }
 
 // ---------- suggestions ----------
@@ -139,8 +168,16 @@ const FORMAT_NAMES: Record<string, string> = {
   link: 'link',
 }
 
+/** What a block says, with the cells of a row told apart. */
+function wordsOf(node: PMNode): string {
+  if (node.type.name !== 'tableRow') return node.textContent
+  const cells: string[] = []
+  node.forEach((c) => cells.push(c.textContent.trim()))
+  return cells.filter(Boolean).join(' · ')
+}
+
 export function collectSuggestions(doc: PMNode): Suggestion[] {
-  const byId = new Map<string, Suggestion & { fmt: string[] }>()
+  const byId = new Map<string, Suggestion & { fmt: string[]; cells: boolean }>()
   doc.descendants((node, pos) => {
     let blockLevel = false
     for (const mark of node.marks) {
@@ -149,7 +186,7 @@ export function collectSuggestions(doc: PMNode): Suggestion[] {
       const id = String(mark.attrs.id)
       let s = byId.get(id)
       if (!s) {
-        s = { id, author: authorOf(id), ts: timeOf(id), kind: 'insert', deleted: '', inserted: '', from: pos, to: pos, fmt: [] }
+        s = { id, author: authorOf(id), ts: timeOf(id), kind: 'insert', deleted: '', inserted: '', from: pos, to: pos, fmt: [], cells: false }
         byId.set(id, s)
       }
       s.from = Math.min(s.from, pos)
@@ -157,13 +194,17 @@ export function collectSuggestions(doc: PMNode): Suggestion[] {
       if (name === 'modification') {
         const { type, attrName, newValue, previousValue } = mark.attrs
         if (type === 'nodeType') s.fmt.push(`${previousValue} → ${newValue}`)
+        else if (attrName === 'align') s.fmt.push(`align ${newValue ?? 'left'}`)
         else if (type === 'attr') s.fmt.push(`${attrName}: ${previousValue ?? 'none'} → ${newValue ?? 'none'}`)
         else s.fmt.push(FORMAT_NAMES[newValue?.type] || newValue?.type || 'formatting')
         continue
       }
-      let text = node.isText ? node.text!.replace(ZWSP, '') : node.isInline ? `[${node.type.name}]` : node.textContent || `[${BLOCK_NAMES[node.type.name] ?? node.type.name}]`
+      let text = node.isText ? node.text!.replace(ZWSP, '') : node.isInline ? `[${node.type.name}]` : wordsOf(node) || `[${BLOCK_NAMES[node.type.name] ?? node.type.name}]`
+      // An empty cell of a column that says something elsewhere goes without saying.
+      if (text === '[cell]' && (name === 'insertion' ? s.inserted : s.deleted)) return false
       if (!node.isInline) {
         blockLevel = true
+        if (/^(row|cell|header_cell)$/.test(node.type.spec.tableRole)) s.cells = true
         text = (name === 'insertion' ? s.inserted : s.deleted) ? '\n' + text : text
       }
       if (name === 'insertion') s.inserted += text
@@ -171,8 +212,9 @@ export function collectSuggestions(doc: PMNode): Suggestion[] {
     }
     return !blockLevel
   })
-  const out = [...byId.values()].map(({ fmt, ...s }) => {
+  const out = [...byId.values()].map(({ fmt, cells, ...s }) => {
     if (fmt.length && !s.deleted && !s.inserted) return { ...s, kind: 'format' as const, inserted: [...new Set(fmt)].join(', ') }
+    if (cells && s.deleted && s.deleted === s.inserted) return { ...s, kind: 'move' as const, deleted: '', inserted: s.inserted.trim() }
     // Same words out and in means only the formatting or the block type changed.
     if (s.deleted && s.deleted.trim() === s.inserted.trim()) return { ...s, kind: 'format' as const, deleted: '', inserted: `“${s.inserted.trim()}”` }
     return { ...s, kind: s.deleted && s.inserted ? ('replace' as const) : s.deleted ? ('delete' as const) : ('insert' as const) }

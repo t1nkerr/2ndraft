@@ -1,6 +1,6 @@
 import { keysFor } from '../shortcuts'
 import type { AgentId } from '../../shared/agents'
-import { memo, useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, ChevronRight, ChevronsUpDown, FilePlus, FileText, Folder, FolderOpen, FolderPlus, Plus, Search, Trash2, Pencil, X, Settings } from 'lucide-react'
 import type { TreeNode } from '../../shared/types'
 import { api } from '../api'
@@ -213,9 +213,11 @@ interface Props {
   onSettings: () => void
   /** Open a folder the user has opened before. */
   onSwitch: (path: string) => void
+  /** A row above it all, level with the tabs. */
+  top: ReactNode
 }
 
-export const Sidebar = memo(function Sidebar({ ws, current, review, onOpen, onRename, onDelete, refresh, onError, onChooseFolder, onSettings, onSwitch }: Props) {
+export const Sidebar = memo(function Sidebar({ ws, current, review, onOpen, onRename, onDelete, refresh, onError, onChooseFolder, onSettings, onSwitch, top }: Props) {
   const [creating, setCreating] = useState<'doc' | 'folder' | null>(null)
   const [menu, setMenu] = useState(false)
   const [find, setFind] = useState('')
@@ -268,6 +270,7 @@ export const Sidebar = memo(function Sidebar({ ws, current, review, onOpen, onRe
 
   return (
     <nav className="sidebar" aria-label="Workspace">
+      {top && <div className="side-top">{top}</div>}
       <div className="ws-wrap" ref={menuRef}>
         <button className="ws-button" onClick={() => setMenu(!menu)} title="Switch folder" aria-haspopup="menu" aria-expanded={menu}>
           <span className="ws-icon">
@@ -412,7 +415,7 @@ export const Sidebar = memo(function Sidebar({ ws, current, review, onOpen, onRe
         )}
       </div>
       <div className="side-foot">
-        <button onClick={onSettings}>
+        <button title={keysFor('settings')} onClick={onSettings}>
           <Settings size={15} /> Settings
         </button>
       </div>

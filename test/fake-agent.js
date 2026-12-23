@@ -18,12 +18,13 @@ if (asked.startsWith('WAIT ')) {
   })
   await new Promise((r) => setTimeout(r, 60000))
 }
-if (asked.startsWith('EDIT ')) {
+const call = /^(EDIT|TABLE) /.exec(asked)
+if (call) {
   const url = JSON.parse(process.argv.find((a) => a.startsWith('mcp_servers.doc.url=')).split('url=')[1])
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'edit_document', arguments: JSON.parse(asked.slice(5)) } }),
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: call[1] === 'EDIT' ? 'edit_document' : 'edit_table', arguments: JSON.parse(asked.slice(call[0].length)) } }),
   })
   const body = await res.text()
   say({ type: 'item.completed', item: { id: 'i1', type: 'agent_message', text: body.includes('Done') ? 'Edited.' : body } })

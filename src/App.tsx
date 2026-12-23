@@ -2,7 +2,7 @@ import { isMac, mod } from './keys'
 import { isUsual, keysFor, onPromptKeys, withKeys } from './shortcuts'
 import { loadSettings, useSettings } from './settings'
 import type { AgentId } from '../shared/agents'
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { getHTMLFromFragment } from '@tiptap/core'
 import { PanelLeft, PanelRight, Ellipsis, Copy, FileDown, Moon, Sun, CloudOff, Keyboard, Settings as SettingsIcon } from 'lucide-react'
 import type { EditMode } from '../shared/types'
@@ -68,6 +68,20 @@ function Edge({ side, width, usual, min, max, onWidth }: { side: 'left' | 'right
       onPointerCancel={() => setDragging(false)}
     />
   )
+}
+
+/** How long a panel takes to slide. The same as --slide in the styles. */
+const SLIDE = 220
+
+/** Whether something that was just switched is still sliding to its place. */
+function useMoving(on: boolean): boolean {
+  const [was, setWas] = useState(on)
+  useEffect(() => {
+    if (was === on) return
+    const t = setTimeout(() => setWas(on), SLIDE)
+    return () => clearTimeout(t)
+  }, [was, on])
+  return was !== on
 }
 
 export default function App() {
@@ -233,6 +247,7 @@ export default function App() {
         if (e.key === 'l' || e.key === 'j') focusChat()
         else if (e.key === 'o') setFinding(true)
         else if (e.key === '/') setSetting((on) => (on ? null : 'shortcuts'))
+        else if (e.key === ',') setSetting((on) => (on ? null : 'prompts'))
         else if (e.key === 's') notify('Every change is saved as you type.')
         else done = false
       } else if (isMac ? e.ctrlKey : e.altKey && !e.ctrlKey && !e.metaKey) {
@@ -353,7 +368,7 @@ export default function App() {
                   setSetting('prompts')
                 }}
               >
-                <SettingsIcon size={14} /> Settings
+                <SettingsIcon size={14} /> Settings <kbd>{keysFor('settings')}</kbd>
               </button>
               <button
                 onClick={() => {
@@ -373,9 +388,45 @@ export default function App() {
     )
   }, [theme, notify, setTheme, settings])
 
+  // Folded, the workspace shows over the page while the pointer is on its button or on it.
+  const [peeking, setPeeking] = useState(false)
+  const peekTimer = useRef(0)
+  const folding = useMoving(sidebarOpen)
+  const leaving = useMoving(peeking)
+  // Kept open from there, it stays where it is and the page makes room.
+  const [kept, setKept] = useState(false)
+  const peekBox = useRef<HTMLDivElement>(null)
+  const peek = (on: boolean) => {
+    clearTimeout(peekTimer.current)
+    peekTimer.current = window.setTimeout(() => {
+      // Not while something is being named in it.
+      if (!on && peekBox.current?.contains(document.activeElement) && document.activeElement instanceof HTMLInputElement) return
+      setPeeking(on)
+    }, on ? 100 : 200)
+  }
+  const sidebar = (top: ReactNode) => (
+    <Sidebar ws={ws} review={review} current={doc?.path ?? null} onOpen={openDoc} onRename={renameDoc} onDelete={deleteDoc} refresh={refresh} onError={notify} onChooseFolder={chooseFolder} onSettings={openSettings} onSwitch={onSwitch} top={top} />
+  )
   const sideToggle = (
-    <button className="icon-btn" aria-label="Toggle workspace" aria-pressed={sidebarOpen} onClick={() => setSidebarOpen(!sidebarOpen)}>
+    <button
+      className="icon-btn"
+      aria-label="Toggle workspace"
+      aria-pressed={sidebarOpen}
+      onPointerEnter={(e) => !sidebarOpen && e.pointerType === 'mouse' && peek(true)}
+      onPointerLeave={() => !sidebarOpen && peek(false)}
+      onClick={() => {
+        clearTimeout(peekTimer.current)
+        setKept(peeking)
+        setPeeking(false)
+        setSidebarOpen(!sidebarOpen)
+      }}
+    >
       <PanelLeft size={17} />
+    </button>
+  )
+  const chatToggle = (
+    <button className="icon-btn" title={withKeys('Chat', 'chat')} aria-label="Toggle chat" aria-pressed={chatOpen} onClick={() => setChatOpen(!chatOpen)}>
+      <PanelRight size={17} />
     </button>
   )
   // With no document open the chat has the window to itself.
@@ -384,26 +435,33 @@ export default function App() {
   // When the window is small the chat gives way first: the document keeps a readable width.
   const room = Math.max(300, windowWidth - (sidebarOpen ? sideWidth : 0) - 600)
   const shownChat = Math.min(chatWidth, room)
-  const columns = [sidebarOpen && `${sideWidth}px`, !alone && 'minmax(0, 1fr)', showChat && (alone ? 'minmax(0, 1fr)' : `${shownChat}px`)].filter(Boolean).join(' ')
+  const columns = [`${sidebarOpen ? sideWidth : 0}px`, !alone && 'minmax(0, 1fr)', showChat && (alone ? 'minmax(0, 1fr)' : `${shownChat}px`)].filter(Boolean).join(' ')
 
   return (
-    <div className={`app ${alone ? 'alone' : ''}`} style={{ gridTemplateColumns: columns } as CSSProperties}>
-      {sidebarOpen && (
-        <div className="col">
-          <Sidebar ws={ws} review={review} current={doc?.path ?? null} onOpen={openDoc} onRename={renameDoc} onDelete={deleteDoc} refresh={refresh} onError={notify} onChooseFolder={chooseFolder} onSettings={openSettings} onSwitch={onSwitch} />
-          <Edge side="left" width={sideWidth} usual={236} min={180} max={() => 420} onWidth={setSideWidth} />
+    <div className={`app ${alone ? 'alone' : ''} ${folding ? 'folding' : ''}`} style={{ gridTemplateColumns: columns } as CSSProperties}>
+      {/* One bar over the workspace and the document. */}
+      {!alone && (
+        <header className="topbar">
+          {sideToggle}
+          <DocTabs session={session} />
+          {!chatOpen && chatToggle}
+        </header>
+      )}
+      {(sidebarOpen || folding || peeking || leaving) && (
+        <div
+          ref={peekBox}
+          className={`col side ${sidebarOpen || (folding && !peeking) ? (folding && kept && sidebarOpen ? 'kept' : '') : `peek ${peeking ? '' : 'out'}`}`}
+          style={{ '--side': `${sideWidth}px` } as CSSProperties}
+          onPointerEnter={() => !sidebarOpen && !folding && peek(true)}
+          onPointerLeave={() => !sidebarOpen && peek(false)}
+        >
+          {sidebar(alone && (sidebarOpen || folding) ? sidebarOpen ? sideToggle : <span /> : null)}
+          {sidebarOpen && <Edge side="left" width={sideWidth} usual={236} min={180} max={() => 420} onWidth={setSideWidth} />}
         </div>
       )}
 
       {!alone && (
         <main className="main">
-          <header className="topbar">
-            {sideToggle}
-            <DocTabs session={session} />
-            <button className="icon-btn" title={withKeys('Chat', 'chat')} aria-label="Toggle chat" aria-pressed={chatOpen} onClick={() => setChatOpen(!chatOpen)}>
-              <PanelRight size={17} />
-            </button>
-          </header>
           <div className="panes">
             {/* In the order they were first shown, not that of the tabs: moving an editor in the page loses its scroll position. */}
             {[...awake].map((d) => (
@@ -414,12 +472,12 @@ export default function App() {
       )}
 
       {showChat && (
-        <div className="col">
+        <div className="col chat-col">
           <ChatPanel
             session={session}
             ws={ws}
             alone={alone}
-            lead={alone ? sideToggle : null}
+            lead={alone && !sidebarOpen ? sideToggle : null}
             onError={notify}
             onFind={() => setFinding(true)}
             onSettings={setSetting}
@@ -428,7 +486,9 @@ export default function App() {
                 <button className="icon-btn" title={theme === 'dark' ? 'Light appearance' : 'Dark appearance'} aria-label="Switch appearance" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>
                   {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
                 </button>
-              ) : null
+              ) : (
+                chatToggle
+              )
             }
             models={models}
             setModels={setModels}

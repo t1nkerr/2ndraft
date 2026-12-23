@@ -54,7 +54,7 @@ const MarkdownText = memo(function MarkdownText({ text }: { text: string }) {
 /** Harnesses name their tools differently; the icon goes by what the tool is for. */
 function toolIcon(name: string) {
   const n = name.toLowerCase()
-  if (n.endsWith('edit_document')) return <PenLine size={13} />
+  if (/edit_(document|table)$/.test(n)) return <PenLine size={13} />
   if (n.endsWith('read_document') || n === 'read') return <FileText size={13} />
   if (/comment$/.test(n)) return <MessageSquare size={13} />
   if (/^web|fetch/.test(n)) return <Globe size={13} />
@@ -72,7 +72,7 @@ function Part({ part }: { part: ChatPart }) {
         <span className="tool-icon">
           {part.status === 'running' ? <LoaderCircle size={13} className="spin" /> : part.status === 'error' ? <CircleAlert size={13} /> : toolIcon(part.name)}
         </span>
-        <span className="tool-label">{part.status === 'error' && part.name.endsWith('edit_document') ? 'Edit did not apply' : part.label}</span>
+        <span className="tool-label">{part.status === 'error' && /edit_(document|table)$/.test(part.name) ? 'Edit did not apply' : part.label}</span>
         {part.detail && <span className="tool-detail">{part.detail}</span>}
       </div>
     )

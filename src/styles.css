@@ -120,6 +120,49 @@ button:disabled {
   grid-template-rows: minmax(0, 1fr);
   height: 100%;
 }
+.app:not(.alone) {
+  grid-template-rows: 42px minmax(0, 1fr);
+}
+.app:not(.alone) > .col,
+.main {
+  grid-row: 2;
+}
+.app:not(.alone) > .chat-col {
+  grid-row: 1 / span 2;
+}
+.topbar {
+  grid-column: 1 / span 2;
+}
+.side {
+  grid-column: 1;
+}
+.main,
+.alone > .chat-col {
+  grid-column: 2;
+}
+.app:not(.alone) > .chat-col {
+  grid-column: 3;
+}
+.app {
+  --slide: 0.22s cubic-bezier(0.3, 0, 0.1, 1);
+}
+.app.folding {
+  transition: grid-template-columns var(--slide);
+}
+/* It keeps its width while its column opens or closes, and so slides. */
+.side > .sidebar {
+  justify-self: end;
+  width: var(--side);
+}
+.folding > .side:not(.peek, .kept) {
+  overflow: hidden;
+}
+.side.kept {
+  z-index: 40;
+}
+.side.kept > .sidebar {
+  justify-self: start;
+}
 .col {
   position: relative;
   display: grid;
@@ -310,6 +353,38 @@ button:disabled {
   min-height: 0;
   background: var(--panel);
   border-right: 1px solid var(--line);
+}
+/* The same height as the row of tabs. */
+.side-top {
+  display: flex;
+  align-items: center;
+  flex: none;
+  height: 42px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--line);
+}
+/* Below the top row, so that the button that shows it stays in reach. */
+.side.peek {
+  position: fixed;
+  z-index: 40;
+  top: 42px;
+  bottom: 0;
+  left: 0;
+  width: var(--side);
+  box-shadow: var(--shadow-pop);
+  transition:
+    transform var(--slide),
+    opacity var(--slide);
+}
+.side.peek.out {
+  opacity: 0;
+  transform: translateX(-100%);
+}
+@starting-style {
+  .side.peek {
+    opacity: 0;
+    transform: translateX(-100%);
+  }
 }
 .side-head {
   display: flex;
@@ -578,8 +653,9 @@ kbd {
 /* No room beside the page: it takes the width, and what the margin holds lies over it. */
 .compact .page {
   flex: 0 1 800px;
-  /* The markers have the right edge to themselves. */
-  padding-right: 84px;
+  /* The markers have the right edge to themselves, and the left is as wide. */
+  padding-right: 80px;
+  padding-left: 80px;
 }
 .compact .margin {
   position: absolute;
@@ -2594,7 +2670,7 @@ kbd {
 }
 @container (max-width: 760px) {
   .page {
-    padding: 44px 84px 60px 38px;
+    padding: 44px 80px 60px;
   }
   .doc-canvas {
     padding-left: 12px;
@@ -2606,6 +2682,12 @@ kbd {
   }
 }
 
+/* Here the text needs the room more. */
+@container (max-width: 520px) {
+  .compact .page {
+    padding-left: 28px;
+  }
+}
 @container (max-width: 640px) {
   .prose h1 {
     font-size: 1.6em;

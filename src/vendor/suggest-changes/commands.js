@@ -42,13 +42,26 @@ import { getSuggestionMarks } from "./utils.js";
         if (isToRevert) {
             const { pos: deletionFrom, deleted } = tr.mapping.mapResult(pos);
             if (deleted) return false;
-            const deletionTo = findSuggestionMarkEnd(tr.doc.resolve(deletionFrom + child.nodeSize), markTypeToRevert);
+            const end = deletionFrom + child.nodeSize;
+            // Patched: a row or cell goes by itself, and only the last one takes what it was in with it.
+            const isTablePart = (type)=>/^(table|row|cell|header_cell)$/.test(type.spec["tableRole"] ?? "");
+            if (isTablePart(child.type) && child.type.spec["tableRole"] !== "table") {
+                const $at = tr.doc.resolve(deletionFrom);
+                let depth = $at.depth;
+                while(depth > 0 && isTablePart($at.node(depth).type) && $at.node(depth).childCount === 1)depth--;
+                if (depth === $at.depth) tr.delete(deletionFrom, end);
+                else tr.delete($at.before(depth + 1), $at.after(depth + 1));
+                return false;
+            }
+            const deletionTo = findSuggestionMarkEnd(tr.doc.resolve(end), markTypeToRevert);
             // Patched: delete exactly the marked range. The original also swallowed a
             // neighbouring space, which corrupts precise (machine-made) deletions.
             tr.deleteRange(deletionFrom, deletionTo);
             return false;
         }
-        const insertionFrom = tr.mapping.map(pos);
+        // Patched: what it was in may be gone, like a table that lost its last column.
+        const { pos: insertionFrom, deleted: gone } = tr.mapping.mapResult(pos);
+        if (gone) return false;
         const insertionTo = insertionFrom + child.nodeSize;
         if (child.isInline) {
             tr.removeMark(insertionFrom, insertionTo, markTypeToApply);

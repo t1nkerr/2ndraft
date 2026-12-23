@@ -162,10 +162,21 @@ export interface TreeNode {
   children?: TreeNode[]
 }
 
+/** One change to a table. Rows and columns are named by what they say, or by number. */
+export interface TableEdit {
+  action: 'set_cell' | 'add_row' | 'delete_row' | 'move_row' | 'add_column' | 'delete_column' | 'move_column' | 'align_column'
+  row?: string | number
+  column?: string | number
+  after?: string | number
+  text?: string
+  cells?: string[] | Record<string, string>
+  align?: 'left' | 'center' | 'right'
+}
+
 export interface SuggestionInfo {
   id: string
   author: Author
-  kind: 'insert' | 'delete' | 'replace' | 'format'
+  kind: 'insert' | 'delete' | 'replace' | 'format' | 'move'
   deleted: string
   inserted: string
 }

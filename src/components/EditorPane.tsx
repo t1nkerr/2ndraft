@@ -176,9 +176,6 @@ function Toolbar({ editor, font, setFont, size, setSize, onComment, onLink }: { 
     <ToolbarButton key="Strikethrough" title={withKeys('Strikethrough', 'strike')} active={editor.isActive('strike')} onClick={() => c().toggleStrike().run()}>
       <Strikethrough size={I} />
     </ToolbarButton>,
-    <ToolbarButton key="Inline code" title={withKeys('Inline code', 'code')} active={editor.isActive('code')} onClick={() => c().toggleCode().run()}>
-      <Code size={I} />
-    </ToolbarButton>,
     <ToolbarButton key="Link" title={withKeys('Link', 'link')} active={editor.isActive('link')} onClick={away(onLink)}>
       <Link2 size={I} />
     </ToolbarButton>,
@@ -198,6 +195,9 @@ function Toolbar({ editor, font, setFont, size, setSize, onComment, onLink }: { 
     </ToolbarButton>,
     <ToolbarButton key="Quote" title={withKeys('Quote', 'quote')} active={editor.isActive('blockquote')} onClick={() => c().toggleBlockquote().run()}>
       <Quote size={I} />
+    </ToolbarButton>,
+    <ToolbarButton key="Inline code" title={withKeys('Inline code', 'code')} active={editor.isActive('code')} onClick={() => c().toggleCode().run()}>
+      <Code size={I} />
     </ToolbarButton>,
     <ToolbarButton key="Code block" title="Code block" active={editor.isActive('codeBlock')} onClick={() => c().toggleCodeBlock().run()}>
       <SquareCode size={I} />
@@ -740,11 +740,11 @@ export const EditorPane = memo(function EditorPane({ session, doc: file, active,
         <Picker
           className={`mode-pick ${userMode}`}
           label="Your editing mode"
-          title={withKeys('How your own typing is treated', 'suggesting')}
+          title={keysFor('suggesting')}
           value={userMode}
           choices={[
-            { id: 'direct', name: 'Editing', note: 'Your typing changes the text' },
-            { id: 'suggest', name: 'Suggesting', note: 'Your typing is a tracked change' },
+            { id: 'direct', name: 'Editing' },
+            { id: 'suggest', name: 'Suggesting' },
           ]}
           onPick={(id) => setUserMode(id as EditMode)}
         >

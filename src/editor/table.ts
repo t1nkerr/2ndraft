@@ -34,7 +34,7 @@ export function placeOfCell(editor: Editor, cell: HTMLElement): Place | null {
 }
 
 /** Where a cell starts. */
-function cellPos(p: Place, row: number, col: number): number {
+export function cellPos(p: Pick<Place, 'pos' | 'table'>, row: number, col: number): number {
   let at = p.pos + 1
   for (let r = 0; r < row; r++) at += p.table.child(r).nodeSize
   at += 1
@@ -45,6 +45,18 @@ function cellPos(p: Place, row: number, col: number): number {
 export function cellDom(editor: Editor, p: Place, row = p.row, col = p.col): HTMLElement | null {
   const dom = editor.view.nodeDOM(cellPos(p, row, col))
   return dom instanceof HTMLElement ? dom : null
+}
+
+export const hasMark = (node: PMNode, mark: string) => node.marks.some((m) => m.type.name === mark)
+
+/** Says that a cell's alignment is a suggestion, and what it was. */
+export const alignMark = (cell: PMNode) => cell.marks.find((m) => m.type.name === 'modification' && m.attrs.attrName === 'align')
+
+/** Suggest that a cell goes. A cell cannot have two suggestions, so one to align it another way is dropped. */
+export function strikeCell(tr: Transaction, pos: number, cell: PMNode, id: string) {
+  const was = alignMark(cell)
+  if (was) tr.setNodeMarkup(pos, null, { ...cell.attrs, align: was.attrs.previousValue }, was.removeFromSet(cell.marks))
+  tr.addNodeMark(pos, cell.type.schema.marks.deletion.create({ id }))
 }
 
 /** Whether every row has the same plain cells. One that came as HTML can have merged ones, which these commands leave alone. */
@@ -69,17 +81,19 @@ class Change {
     this.tr = editor.state.tr
     this.id = (editor.storage as any).tracking.mode === 'suggest' ? makeIdGenerator('user')() : null
   }
-  private has = (node: PMNode, mark: string) => node.marks.some((m) => m.type.name === mark)
 
   insert(pos: number, node: PMNode) {
     const { insertion } = this.editor.schema.marks
-    this.tr.insert(pos, this.id && !this.has(node, 'insertion') ? node.mark(insertion.create({ id: this.id }).addToSet(node.marks)) : node)
+    // What is new has no other alignment to go back to.
+    const was = alignMark(node)
+    if (was) node = node.mark(was.removeFromSet(node.marks))
+    this.tr.insert(pos, this.id && !hasMark(node, 'insertion') ? node.mark(insertion.create({ id: this.id }).addToSet(node.marks)) : node)
   }
 
   remove(pos: number, node: PMNode) {
     // What was only suggested is taken back.
-    if (!this.id || this.has(node, 'insertion')) this.tr.delete(pos, pos + node.nodeSize)
-    else if (!this.has(node, 'deletion')) this.tr.addNodeMark(pos, this.editor.schema.marks.deletion.create({ id: this.id }))
+    if (!this.id || hasMark(node, 'insertion')) this.tr.delete(pos, pos + node.nodeSize)
+    else if (!hasMark(node, 'deletion')) strikeCell(this.tr, pos, node, this.id)
   }
 
   /** Have what is at `from` stand at `to` instead. */
@@ -91,11 +105,11 @@ class Change {
   }
 
   align(pos: number, node: PMNode, align: string | null) {
-    const was = node.marks.find((m) => m.type.name === 'modification' && m.attrs.attrName === 'align')
+    const was = alignMark(node)
     const before = was ? was.attrs.previousValue : node.attrs.align
     if (node.attrs.align === align) return
     let marks = was ? was.removeFromSet(node.marks) : node.marks
-    if (this.id && before !== align && !this.has(node, 'insertion') && !this.has(node, 'deletion'))
+    if (this.id && before !== align && !hasMark(node, 'insertion') && !hasMark(node, 'deletion'))
       marks = this.editor.schema.marks.modification.create({ id: this.id, type: 'attr', attrName: 'align', previousValue: before, newValue: align }).addToSet(marks)
     this.tr.setNodeMarkup(pos, null, { ...node.attrs, align }, marks)
   }
@@ -108,8 +122,8 @@ class Change {
   }
 }
 
-/** The marks that say a cell belongs to a column that is only suggested, or suggested to go. */
-const columnMarks = (cell: PMNode) => cell.marks.filter((m) => m.type.name === 'insertion' || m.type.name === 'deletion')
+/** The marks every cell of a column has: that it is only suggested, or suggested to go, or to be aligned another way. */
+export const columnMarks = (cell: PMNode) => cell.marks.filter((m) => m.type.name === 'insertion' || m.type.name === 'deletion' || m === alignMark(cell))
 
 /** A new table at the cursor, with the cursor in its first cell. */
 export function insertTable(editor: Editor, rows: number, cols: number) {

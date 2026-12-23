@@ -11,7 +11,7 @@ export function clip(s: string, n: number) {
 }
 
 /** The document tools, and the names some had before, which are still in earlier sessions. */
-const DOC_TOOL = /(?:^|__|[./:]|\bdoc_)(read_document|edit_document|comment|resolve_suggestions|doodle_guide|recent_changes|add_comment|reply_to_comment|list_review_items)$/
+const DOC_TOOL = /(?:^|__|[./:]|\bdoc_)(read_document|edit_document|edit_table|comment|resolve_suggestions|doodle_guide|recent_changes|add_comment|reply_to_comment|list_review_items)$/
 
 /** Whether a tool name, in any harness's spelling, is one of the document tools. */
 export const isDocTool = (name: string) => DOC_TOOL.test(name)
@@ -35,6 +35,8 @@ export function toolLabel(name: string, input: any): { label: string; detail?: s
         const what = input.path ? base(input.path) : 'the document'
         return { label: n > 1 ? `Edited ${what} · ${n} changes` : `Edited ${what}` }
       }
+      case 'edit_table':
+        return { label: input.path ? `Edited a table in ${base(input.path)}` : 'Edited a table' }
       case 'comment':
         if (input.reply_to) return { label: input.text ? 'Replied to a comment' : 'Resolved a comment' }
       // falls through

@@ -86,6 +86,7 @@ const SHORTCUTS: { name: string; rows: Action[] }[] = [
       app('prev-tab', 'Previous tab', other('⌃[', '⌥[')),
       app('next-tab', 'Next tab', other('⌃]', '⌥]')),
       app('close-tab', 'Close tab', other('⌃W', '⌥W')),
+      app('settings', 'Settings', '⌘,'),
       app('shortcuts', 'This list', '⌘/'),
     ],
   },

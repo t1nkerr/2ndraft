@@ -39,10 +39,10 @@ const clip = (s: string, n = 140) => {
 }
 
 function SuggestionBody({ s }: { s: Suggestion }) {
-  if (s.kind === 'format')
+  if (s.kind === 'format' || s.kind === 'move')
     return (
       <p className="card-text">
-        <span className="verb">Format</span> {s.inserted}
+        <span className="verb">{s.kind === 'move' ? 'Move' : 'Format'}</span> {clip(s.inserted)}
       </p>
     )
   return (

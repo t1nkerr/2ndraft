@@ -29,6 +29,7 @@ import {
   splitFrontmatter,
   type Suggestion,
 } from './editor/doc'
+import { editTable } from './editor/tableTool'
 import { commentPlaces, commentRanges, findQuotes, newId, newThread, onlyPlace, placeComment, removeComment } from './editor/comments'
 
 /** A comment that calls on an agent: a particular one, or whichever the chat is with. */
@@ -331,6 +332,11 @@ export class Doc extends Store {
         const res = applyMarkdown(editor, p.markdown, { author: p.author, mode: p.mode })
         this.save()
         return { markdown: getMarkdown(editor, this.frontmatter), changes: res.changes }
+      }
+      case 'editTable': {
+        const res = editTable(editor, p.table, p.edits, { author: p.author, mode: p.mode })
+        this.save()
+        return { ...res, markdown: getMarkdown(editor, this.frontmatter) }
       }
       case 'addComment': {
         const quote = String(p.quote || '')

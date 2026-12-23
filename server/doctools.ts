@@ -51,6 +51,23 @@ const EDIT = z.object({
   replace_all: z.boolean().optional(),
 })
 
+const REF = z.union([z.string(), z.number()])
+const TABLE_EDIT = z.object({
+  action: z.enum(['set_cell', 'add_row', 'delete_row', 'move_row', 'add_column', 'delete_column', 'move_column', 'align_column']),
+  row: REF.optional(),
+  column: REF.optional(),
+  after: REF.optional(),
+  text: z.string().optional(),
+  cells: z.union([z.array(z.coerce.string()), z.record(z.string(), z.coerce.string())]).optional(),
+  align: z.enum(['left', 'center', 'right']).optional(),
+})
+const TABLE_HELP = `Edits:
+- { action: "set_cell", row, column, text }
+- { action: "add_row", cells, after? }   { action: "delete_row", row }   { action: "move_row", row, after }
+- { action: "add_column", text: heading, cells?, after?, align? }   { action: "delete_column", column }   { action: "move_column", column, after }
+- { action: "align_column", column, align: "left" | "center" | "right" }
+A row is named by the text of its first cell, a column by its heading; or either by its number before this call, from 1. Row 0 is the header. after: the row or column it goes behind, 0 for first; left out when adding: last. cells: an array in order, or an object like { "Owner": "Anna" }. Cells are inline Markdown.`
+
 function safeJson(s: string): unknown {
   try {
     return JSON.parse(s)
@@ -68,7 +85,7 @@ function beside(state: { suggestions: SuggestionInfo[]; comments: CommentThread[
   const out: string[] = []
   if (state.comments.length)
     out.push('Open comments:', ...state.comments.map((c) => [`- [${c.id}] on “${cut(c.quote)}”`, ...[c, ...c.replies].map((m) => `    ${m.author}: ${m.text}`)].join('\n')))
-  if (state.suggestions.length) out.push('Suggestions waiting for the user (the text above has them applied):', ...state.suggestions.map((s) => `- [${s.id}] by ${s.author}: ${change(s)}`))
+  if (state.suggestions.length) out.push('Suggestions waiting for the user (the text above has them applied):', ...state.suggestions.map((s) => `- [${s.id}] by ${s.author}: ${s.kind === 'move' || s.kind === 'format' ? `${s.kind} “${cut(s.inserted)}”` : change(s)}`))
   if (events.length) out.push('What the user did with your earlier suggestions:', ...events.slice(-40).map((e) => `- ${e.action}: ${change(e)}`))
   return out.join('\n')
 }
@@ -100,7 +117,7 @@ export function docTools(ctx: DocContext): DocTool[] {
     {
       name: 'edit_document',
       description:
-        'Change a document by exact string replacement on its Markdown. Each old_string must match the current text and appear once. Change only the words that change, not the passage around them. An empty old_string adds new_string at the end; with a new path, that creates the document.',
+        'Change a document by exact string replacement on its Markdown. Each old_string must match the current text and appear once. Change only the words that change, not the passage around them. For the rows, columns and cells of a table that is there, use edit_table. An empty old_string adds new_string at the end; with a new path, that creates the document.',
       shape: {
         path: PATH,
         // Checked in the handler, not here, so that a wrongly shaped call gets an answer that says what the right shape is.
@@ -140,6 +157,32 @@ export function docTools(ctx: DocContext): DocTool[] {
         if (!res.changes) return text('The edits leave the document unchanged.', true)
         doc.edited(res.changes)
         return text(doc.created ? `Created ${doc.name}. It is open for the user.` : mode === 'suggest' ? 'Done, as suggestions for the user to accept or reject.' : 'Done, applied directly.')
+      }),
+    },
+    {
+      name: 'edit_table',
+      description: `Change a table in a document: its cells, rows, columns and alignment. Only what changes is marked for the user, so use this and not edit_document for a table that is there. Put all the changes to one table in one call.\n${TABLE_HELP}`,
+      shape: {
+        path: PATH,
+        table: z.coerce.number().int().optional().describe('Which table, counted from 1. Needed only when there are several.'),
+        edits: z.any().describe('Array of edits, done in order.'),
+        mode: z.enum(['suggest', 'direct']).optional().describe('As for edit_document. Default: suggest.'),
+      },
+      handler: guard(async (args) => {
+        const given = typeof args.edits === 'string' ? safeJson(args.edits) : args.edits
+        const parsed = z.array(TABLE_EDIT).min(1).safeParse(given && !Array.isArray(given) ? [given] : given)
+        if (!parsed.success) {
+          const { path, message } = parsed.error.issues[0]
+          return text(`Nothing was changed: the edits were not understood (${path.join('.') || 'edits'}: ${message}).\n${TABLE_HELP}`, true)
+        }
+        const doc = await ctx.doc(args.path)
+        const mode: EditMode = args.mode === 'direct' ? 'direct' : 'suggest'
+        const res = await doc.rpc<{ markdown: string; changes: number; before: string; after: string }>('editTable', { table: args.table, edits: parsed.data, author: ctx.agent, mode })
+        if (!res.changes) return text('The edits leave the table unchanged.', true)
+        const view = doc.getView()
+        doc.setView(view === null ? res.markdown : view.split(res.before).join(res.after))
+        doc.edited(res.changes)
+        return text(`${mode === 'suggest' ? 'Done, as suggestions for the user to accept or reject.' : 'Done, applied directly.'} The table now reads:\n\n${res.after}`)
       }),
     },
     {

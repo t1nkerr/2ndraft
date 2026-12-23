@@ -353,8 +353,9 @@ test('a table is made, changed by its menus and handles, and suggested changes t
   const first = '| Bird | Home |\n| --- | --- |\n| Dove | cliff |\n| Swift | a\\|b |'
   await saved(first)
   // While suggesting, each is one change, and all of it can be taken back.
+  assert.match((await pane.locator('.mode-pick').getAttribute('title'))!, /^(⇧⌘E|Ctrl\+Shift\+E)$/)
   await pane.locator('.mode-pick').click()
-  await page.getByRole('option', { name: /Suggesting/ }).click()
+  await page.getByRole('option', { name: 'Suggesting', exact: true }).click()
   await act('Dove', 'Insert column right')
   await page.keyboard.type('fast')
   await act('Dove', 'Delete row')
@@ -429,6 +430,198 @@ test('an agent suggests a change, and one click accepts it', async () => {
   await accept.click()
   await page.locator('.editor-pane:not(.behind) ins.track').waitFor({ state: 'detached' })
   await onDisk('Notes.md', (s) => s.includes('The dog sat'))
+})
+
+test('rejecting a suggestion leaves the one right beside it', async () => {
+  const pane = page.locator('.editor-pane:not(.behind)')
+  fs.writeFileSync(path.join(app.folder, 'Side.md'), '| Bird |\n| --- |\n| Dove |\n')
+  await page.reload()
+  await page.getByText('Side', { exact: true }).first().click()
+  await pane.locator('td', { hasText: 'Dove' }).waitFor()
+  for (const bird of ['Swift', 'Rook']) {
+    await ask(`TABLE {"edits":[{"action":"add_row","cells":["${bird}"]}]}`)
+    await onDisk('Side.md', (s) => s.includes(bird))
+  }
+  await pane.locator('.docbar .count', { hasText: /^2$/ }).waitFor()
+  await pane.getByRole('button', { name: /^Reject/ }).first().click()
+  await onDisk('Side.md', (s) => s === '| Bird |\n| --- |\n| Dove |\n| Rook |\n')
+})
+
+test('settings open and close with their shortcut, from the text too', async () => {
+  const settings = page.getByRole('dialog', { name: 'Settings' })
+  await page.locator('.editor-pane:not(.behind) .prose').click()
+  await page.keyboard.press(`${MOD}+Comma`)
+  await settings.waitFor()
+  await page.keyboard.press(`${MOD}+Comma`)
+  await settings.waitFor({ state: 'detached' })
+})
+
+test('the page has as much room on its left as on its right', async () => {
+  const was = page.viewportSize()!
+  const sides = () =>
+    page.locator('.editor-pane:not(.behind) .page').evaluate((el) => {
+      const [out, text] = [el.getBoundingClientRect(), el.querySelector('.prose')!.getBoundingClientRect()]
+      return [text.left - out.left, out.right - text.right].map(Math.round)
+    })
+  for (const width of [1240, 1400, 1900]) {
+    await page.setViewportSize({ width, height: was.height })
+    await page.waitForTimeout(150)
+    const [left, right] = await sides()
+    assert.equal(left, right, `In a window ${width} wide`)
+    assert.ok(left >= 28)
+  }
+  await page.setViewportSize(was)
+})
+
+test('a panel is folded and opened again by its button, and the tabs keep their place', async () => {
+  const at = async (l: import('playwright-core').Locator) => Math.round((await l.boundingBox())!.x)
+  const tab = page.locator('.topbar .tab').first()
+  const side = page.getByRole('button', { name: 'Toggle workspace' })
+  const before = [await at(side), await at(tab)]
+  // The tabs come right after the button, over the panel.
+  assert.ok(before[1] < before[0] + 40, String(before))
+  for (const [name, panel] of [['Toggle workspace', page.locator('.sidebar')], ['Toggle chat', page.locator('.chat')]] as const) {
+    const button = page.getByRole('button', { name })
+    assert.equal(await button.count(), 1, name)
+    await button.click()
+    await page.mouse.move(700, 500)
+    await panel.waitFor({ state: 'detached' })
+    assert.deepEqual([await at(side), await at(tab)], before)
+    await button.click()
+    await panel.waitFor()
+    assert.equal(await button.count(), 1, name)
+  }
+})
+
+test('folded, the workspace shows while the pointer is on its button or on it', async () => {
+  const sidebar = page.locator('.sidebar')
+  const button = page.getByRole('button', { name: 'Toggle workspace' })
+  const places = async () => {
+    const out: number[] = []
+    for (const l of [button, sidebar.locator('.ws-button'), sidebar.getByText('Notes', { exact: true })]) {
+      const b = (await l.boundingBox())!
+      out.push(...[b.x, b.y, b.width].map(Math.round))
+    }
+    return out
+  }
+  const open = await places()
+  await button.click()
+  await page.mouse.move(700, 500)
+  await sidebar.waitFor({ state: 'detached' })
+  await button.hover()
+  await sidebar.waitFor()
+  // On to the panel, where it stays.
+  await sidebar.getByText('Notes', { exact: true }).hover()
+  // Everything is where it is when the panel is open.
+  assert.deepEqual(await places(), open)
+  await page.waitForTimeout(400)
+  assert.equal(await sidebar.count(), 1)
+  await page.mouse.move(700, 500)
+  await sidebar.waitFor({ state: 'detached' })
+  // It slides there, and a click keeps it: then it stays put and the page makes room, bit by bit.
+  const film = `(async () => {
+    const seen = []
+    for (const until = performance.now() + 600; performance.now() < until; await new Promise(requestAnimationFrame)) {
+      const side = document.querySelector('.sidebar')
+      seen.push([side ? Math.round(side.getBoundingClientRect().left) : null, Math.round(document.querySelector('.main').getBoundingClientRect().left)])
+    }
+    return seen
+  })()`
+  type Film = [number | null, number][]
+  const between = (xs: (number | null)[], low: number, high: number) => new Set(xs.filter((x) => x !== null && x > low && x < high)).size
+  let filmed = page.evaluate(film) as Promise<Film>
+  await button.hover()
+  let seen = await filmed
+  assert.ok(between(seen.map((f) => f[0]), -200, -2) >= 3, `Did not slide: ${JSON.stringify(seen)}`)
+  assert.ok(seen.every((f) => f[1] === 0))
+  filmed = page.evaluate(film) as Promise<Film>
+  await button.click()
+  seen = await filmed
+  assert.ok(seen.every((f) => f[0] === 0), `Did not stay: ${JSON.stringify(seen)}`)
+  assert.ok(between(seen.map((f) => f[1]), 2, 200) >= 3, `Did not slide: ${JSON.stringify(seen)}`)
+  await page.mouse.move(700, 500)
+  await page.waitForTimeout(400)
+  assert.equal(await sidebar.count(), 1)
+})
+
+test('a table changed all over comes back whole when it is rejected', async () => {
+  const pane = page.locator('.editor-pane:not(.behind)')
+  const first = '| kim | x |\n| ---: | ---: |\n| 1 | hana |\n| 1 |  |\n| **dan** | rosa |\n'
+  const second = '| ola | eve | quin | kim |\n| --- | ---: | --- | ---: |\n| **eva** | hana | olaf | 1 |\n| ros |  | iris | 1 |\n| mia | rosa | irma | **dan** |\n'
+  fs.writeFileSync(path.join(app.folder, 'Whole.md'), first)
+  await page.reload()
+  await page.getByText('Whole', { exact: true }).first().click()
+  await pane.locator('td', { hasText: 'hana' }).waitFor()
+  await ask('EDIT ' + JSON.stringify({ old_string: first.trim(), new_string: second.trim() }))
+  await onDisk('Whole.md', (s) => s === second)
+  await pane.locator('.review-button').click()
+  await page.getByRole('button', { name: 'Reject all' }).first().click()
+  await onDisk('Whole.md', (s) => s === first)
+  // Its only column taken out for a new one, over rows that are only suggested too.
+  const lone = '| anna |\n| ---: |\n| quin |\n| tess |\n'
+  fs.writeFileSync(path.join(app.folder, 'Lone.md'), lone)
+  await page.reload()
+  await page.getByText('Lone', { exact: true }).first().click()
+  await pane.locator('td', { hasText: 'quin' }).waitFor()
+  await ask('TABLE {"edits":[{"action":"add_column","text":"pia","cells":["gus","ben"]}]}')
+  await onDisk('Lone.md', (s) => s.includes('| tess | ben |'))
+  await ask('TABLE {"edits":[{"action":"delete_column","column":"anna"},{"action":"add_row","cells":["ned"]}]}')
+  await onDisk('Lone.md', (s) => s === '| pia |\n| --- |\n| gus |\n| ben |\n| ned |\n')
+  await pane.locator('.docbar .count', { hasText: /^3$/ }).waitFor()
+  // Without the new one no column is left, and so no table, until the rest is rejected too.
+  await pane.locator('th', { hasText: 'pia' }).click()
+  await pane.getByRole('button', { name: 'Reject suggestion' }).nth(1).click()
+  await onDisk('Lone.md', (s) => !s.trim())
+  await pane.locator('.review-button').click()
+  await page.getByRole('button', { name: 'Reject all' }).first().click()
+  await onDisk('Lone.md', (s) => s === lone)
+})
+
+test('an agent changes a table, and only what it changed is marked', async () => {
+  const pane = page.locator('.editor-pane:not(.behind)')
+  const rows = (...lines: string[]) => lines.map((l) => `| ${l} |\n`).join('')
+  const first = rows('Task | Owner | Due', '--- | --- | ---', 'Draft | Anna | Monday', 'Review | Ben | Friday', 'Ship | Cara | Sunday')
+  fs.writeFileSync(path.join(app.folder, 'Plan.md'), first)
+  await page.reload()
+  await page.getByText('Plan', { exact: true }).first().click()
+  await pane.locator('td', { hasText: 'Anna' }).waitFor()
+  const count = async (n: number) => {
+    await pane.locator('.docbar .count', { hasText: new RegExp(`^${n}$`) }).waitFor()
+  }
+  const settle = async (name: string) => {
+    if (await page.getByRole('button', { name }).first().isHidden()) await pane.locator('.review-button').click()
+    await page.getByRole('button', { name }).first().click()
+  }
+  const call = (edits: unknown[], more = {}) => ask('TABLE ' + JSON.stringify({ edits, ...more }))
+  // Rows and columns by what they say, all in one go.
+  await call([
+    { action: 'set_cell', row: 'Draft', column: 'Owner', text: '**Dan**' },
+    { action: 'delete_row', row: 'Review' },
+    { action: 'add_row', cells: { Task: 'Rest', Due: 'a|b' }, after: 'Ship' },
+    { action: 'add_column', text: 'Done', cells: ['yes'], after: 'Task' },
+    { action: 'align_column', column: 'Due', align: 'right' },
+  ])
+  const second = rows('Task | Done | Owner | Due', '--- | --- | --- | ---:', 'Draft | yes | **Dan** | Monday', 'Ship |  | Cara | Sunday', 'Rest |  |  | a\\|b')
+  await onDisk('Plan.md', (s) => s === second)
+  await count(5)
+  await settle('Reject all')
+  await onDisk('Plan.md', (s) => s === first)
+  // The same by rewriting the table as text: a row in, a row moved.
+  await ask('EDIT ' + JSON.stringify({ old_string: first.trim(), new_string: rows('Task | Owner | Due', '--- | --- | ---', 'Ship | Cara | Sunday', 'Draft | Anna | Monday', 'Test | Eve | Saturday', 'Review | Ben | Friday').trim() }))
+  await count(2)
+  assert.equal(await pane.locator('table').count(), 1)
+  await settle('Accept all')
+  const third = rows('Task | Owner | Due', '--- | --- | ---', 'Ship | Cara | Sunday', 'Draft | Anna | Monday', 'Test | Eve | Saturday', 'Review | Ben | Friday')
+  await onDisk('Plan.md', (s) => s === third)
+  // One edit that cannot be done, and none of them is.
+  await call([{ action: 'delete_row', row: 'Ship' }, { action: 'delete_row', row: 'Nap' }])
+  await page.getByText(/Nothing was changed. Edit 2: There is no row “Nap”. The rows are: 1 “Draft”/).waitFor()
+  assert.equal(fs.readFileSync(path.join(app.folder, 'Plan.md'), 'utf8'), third)
+  await call([{ action: 'move_column', column: 'Due', after: 0 }], { mode: 'direct' })
+  await onDisk('Plan.md', (s) => s.startsWith('| Due | Task | Owner |\n') && s.includes('| Sunday | Ship | Cara |'))
+  assert.equal(await pane.locator('.track').count(), 0)
+  await page.getByText('Notes', { exact: true }).first().click()
+  await pane.getByText('The dog sat').waitFor()
 })
 
 test('says what a button is for at once, and puts its title back', async () => {

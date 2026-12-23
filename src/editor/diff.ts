@@ -115,12 +115,18 @@ function sameShape(a: PMNode, b: PMNode): boolean {
   return true
 }
 
+/** Tables known to be the same one, whatever they say now. */
+let known = new Map<PMNode, PMNode>()
+
 /** 0 = unrelated, 1 = same words. Only nodes of the same kind are comparable. */
 function similarity(a: PMNode, b: PMNode): number {
   if (a.type !== b.type || attrsKey(a) !== attrsKey(b)) return 0
   if (a.isLeaf || a.isAtom) return 0
   // A table is only edited in place when its grid is unchanged.
   if (a.type.name === 'table' && !sameShape(a, b)) return 0
+  if (known.has(a)) return known.get(a) === b ? 1 : 0
+  // One with the same headings is the same table, whatever became of its numbers.
+  if (a.type.name === 'table' && a.child(0).textContent.trim() && nodeKey(a.child(0)) === nodeKey(b.child(0))) return 1
   const x = wordBag(a)
   const y = wordBag(b)
   let nx = 0
@@ -243,6 +249,15 @@ function children(node: PMNode): PMNode[] {
   return out
 }
 
+/** In a table each cell is compared with the one in its place. A row or cell is never taken out for another. */
+function inPlace(a: PMNode, b: PMNode): boolean {
+  const role = a.type.spec.tableRole
+  if (!role || a.childCount !== b.childCount || (role === 'table' && !sameShape(a, b))) return false
+  if (role !== 'table' && role !== 'row' && a.childCount !== 1) return false
+  for (let i = 0; i < a.childCount; i++) if (a.child(i).type !== b.child(i).type || attrsKey(a.child(i)) !== attrsKey(b.child(i))) return false
+  return true
+}
+
 function diffChildren(oldParent: PMNode, newParent: PMNode, start: number, out: Hunk[]) {
   const a = children(oldParent)
   const b = children(newParent)
@@ -253,6 +268,12 @@ function diffChildren(oldParent: PMNode, newParent: PMNode, start: number, out: 
     p += n.nodeSize
   }
   pos.push(p)
+
+  const within = (i: number, j: number) => (a[i].inlineContent ? diffInline(a[i], b[j], pos[i] + 1, out) : diffChildren(a[i], b[j], pos[i] + 1, out))
+  if (inPlace(oldParent, newParent)) {
+    for (let i = 0; i < a.length; i++) if (nodeKey(a[i]) !== nodeKey(b[i])) within(i, i)
+    return
+  }
 
   const flush = (i0: number, i1: number, j0: number, j1: number) => {
     if (i0 === i1 && j0 === j1) return
@@ -271,10 +292,7 @@ function diffChildren(oldParent: PMNode, newParent: PMNode, start: number, out: 
       if (op.i !== undefined && op.j !== undefined) {
         const i = i0 + op.i
         emit(pos[i])
-        const x = a[i]
-        const y = b[j0 + op.j]
-        if (x.inlineContent) diffInline(x, y, pos[i] + 1, out)
-        else diffChildren(x, y, pos[i] + 1, out)
+        within(i, j0 + op.j)
       } else if (op.i !== undefined) dels.push(i0 + op.i)
       else ins.push(b[j0 + op.j!])
     }
@@ -301,7 +319,8 @@ function diffChildren(oldParent: PMNode, newParent: PMNode, start: number, out: 
   if (run) flush(run[0], i, run[1], j)
 }
 
-export function diffDocs(oldDoc: PMNode, newDoc: PMNode): Hunk[] {
+export function diffDocs(oldDoc: PMNode, newDoc: PMNode, tables = new Map<PMNode, PMNode>()): Hunk[] {
+  known = tables
   const out: Hunk[] = []
   diffChildren(oldDoc, newDoc, 0, out)
   return out.sort((x, y) => x.from - y.from)
