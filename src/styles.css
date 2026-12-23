@@ -10,6 +10,10 @@
   --line: #dedede;
   --line-2: #ebebeb;
   --hover: rgba(0, 0, 0, 0.05);
+  --tab: rgba(0, 0, 0, 0.045);
+  --tab-hover: rgba(0, 0, 0, 0.085);
+  --tab-on: #ffffff;
+  --tab-line: #d2d2d2;
   /* Cerulean. */
   --accent: #006c96;
   --accent-ink: #ffffff;
@@ -44,6 +48,10 @@
   --line: #323232;
   --line-2: #292929;
   --hover: rgba(255, 255, 255, 0.07);
+  --tab: rgba(255, 255, 255, 0.055);
+  --tab-hover: rgba(255, 255, 255, 0.1);
+  --tab-on: #2c2c2c;
+  --tab-line: #484848;
   --accent: #66c5ec;
   --accent-ink: #04222e;
   --accent-soft: #123a4a;
@@ -2487,9 +2495,11 @@ kbd {
   display: flex;
   align-items: center;
   flex: 1;
-  gap: 2px;
+  gap: 4px;
   min-width: 0;
   height: 100%;
+  /* Room for the line around the first and the last. */
+  padding: 0 1px;
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -2501,20 +2511,22 @@ kbd {
   display: flex;
   align-items: center;
   flex: 0 1 auto;
-  min-width: 92px;
+  min-width: 72px;
   max-width: 230px;
   height: 30px;
   border-radius: 8px;
+  background: var(--tab);
   color: var(--ink-2);
 }
 .tab:hover {
-  background: var(--hover);
+  background: var(--tab-hover);
 }
 .tab.on {
-  background: var(--page);
+  /* The others give way first. */
+  flex-shrink: 0;
+  background: var(--tab-on);
   color: var(--ink);
-  box-shadow: 0 0 0 1px var(--line);
-  margin: 0 1px;
+  box-shadow: 0 0 0 1px var(--tab-line);
 }
 .tab.dragging {
   opacity: 0.45;
@@ -2530,10 +2542,10 @@ kbd {
   background: var(--accent);
 }
 .tab.drop-before::before {
-  left: -2px;
+  left: -3px;
 }
 .tab.drop-after::before {
-  right: -2px;
+  right: -3px;
 }
 .tab-name {
   display: flex;
@@ -2590,6 +2602,9 @@ kbd {
   color: var(--ink-3);
 }
 .tab-close svg {
+  opacity: 0.55;
+}
+.tab-close.dot svg {
   opacity: 0;
 }
 .tab:hover .tab-close svg,
