@@ -3330,6 +3330,54 @@ kbd {
   font-size: 13px;
   color: var(--ink-2);
 }
+.switches {
+  max-width: 340px;
+}
+.switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  height: 34px;
+  padding: 0 8px;
+  margin-left: -8px;
+  border-radius: 7px;
+  font-size: 13.5px;
+}
+.switch-row:hover {
+  background: var(--hover);
+}
+.switch-row[aria-checked]:first-child:not(:last-child) {
+  font-weight: 600;
+}
+.switch {
+  position: relative;
+  width: 30px;
+  height: 18px;
+  border-radius: 9px;
+  background: var(--line);
+  transition: background 0.12s;
+}
+.switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.12s;
+}
+.switch.some::after {
+  transform: translateX(6px);
+}
+.switch.on {
+  background: var(--accent);
+}
+.switch.on::after {
+  transform: translateX(12px);
+}
 .prompts .settings-title {
   margin-bottom: 14px;
 }

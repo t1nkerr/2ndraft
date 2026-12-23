@@ -24,6 +24,8 @@ export interface Settings {
   asks?: QuickAsk[]
   /** For the whole document. */
   docAsks?: QuickAsk[]
+  /** Names of hidden folders to show all the same, like “.claude”. */
+  folders?: string[]
 }
 
 export interface CommentReply {

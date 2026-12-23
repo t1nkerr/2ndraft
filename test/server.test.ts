@@ -194,6 +194,35 @@ test('gives the sessions as they last were without asking again', async () => {
   assert.deepEqual((await app.api('/api/sessions?last=1')).json.sessions, now)
 })
 
+test('shows the hidden folders that were chosen, and no others', async () => {
+  const own = await startApp({ 'a.md': 'a', '.claude/skills/x/SKILL.md': 'x', '.cache/c.md': 'c', '.bare/x.txt': 't', '.git/g.md': 'g', 'sub/.codex/y.md': 'y' })
+  try {
+    const top = async () => (await own.api('/api/state')).json.tree.map((n: any) => n.path)
+    const find = async () => (await own.api('/api/find?q=skill')).json.results.map((n: any) => n.path)
+    // Offered: those with documents, wherever they are, but never Git's own.
+    assert.deepEqual((await own.api('/api/hidden')).json.folders, ['.cache', '.claude', '.codex'])
+    assert.deepEqual(await top(), ['sub', 'a.md'])
+    assert.deepEqual(await find(), [])
+    assert.equal((await own.api('/api/settings', { folders: ['.claude', '.git'] })).status, 200)
+    assert.deepEqual(await top(), ['.claude', 'sub', 'a.md'])
+    assert.deepEqual(await find(), ['.claude/skills/x/SKILL.md'])
+    assert.equal((await own.api('/api/settings', { folders: ['../x'] })).status, 400)
+    assert.equal((await own.api('/api/settings', { folders: [] })).status, 200)
+    assert.deepEqual(await top(), ['sub', 'a.md'])
+  } finally {
+    await own.stop()
+  }
+})
+
+test('still shows the chosen hidden folders when started again', async () => {
+  const own = await startApp({ 'a.md': 'a', '.claude/b.md': 'b', '.cache/c.md': 'c' }, false, { folders: ['.claude'] })
+  try {
+    assert.deepEqual((await own.api('/api/state')).json.tree.map((n: any) => n.path), ['.claude', 'a.md'])
+  } finally {
+    await own.stop()
+  }
+})
+
 test('keeps settings, and turns down what is not one', async () => {
   const asks = [{ id: 'a', name: 'House style', more: 'Short words.' }]
   assert.deepEqual((await app.api('/api/settings')).json, {})

@@ -397,6 +397,31 @@ test('a table is made, changed by its menus and handles, and suggested changes t
   await pane.getByText('The cat sat').waitFor()
 })
 
+test('hidden folders are switched on and off, one by one or all together', async () => {
+  for (const f of ['.claude/Rules.md', '.notes/Secret.md']) {
+    fs.mkdirSync(path.dirname(path.join(app.folder, f)), { recursive: true })
+    fs.writeFileSync(path.join(app.folder, f), 'x\n')
+  }
+  const row = (name: string) => page.locator('.sidebar .tree-row.dir').filter({ hasText: name })
+  const settings = page.getByRole('dialog', { name: 'Settings' })
+  const flip = (name: string) => settings.getByRole('switch', { name, exact: true }).click()
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await settings.getByRole('tab', { name: 'Hidden folders' }).click()
+  await flip('.claude')
+  await row('.claude').waitFor()
+  assert.equal(await row('.notes').count(), 0)
+  await flip('All')
+  await row('.notes').waitFor()
+  await flip('All')
+  for (const name of ['.claude', '.notes']) await row(name).waitFor({ state: 'detached' })
+  await flip('.claude')
+  await row('.claude').waitFor()
+  await page.reload()
+  await row('.claude').waitFor()
+  assert.equal(await row('.notes').count(), 0)
+  await row('sub').waitFor()
+})
+
 test('an agent suggests a change, and one click accepts it', async () => {
   await ask('EDIT {"old_string":"cat","new_string":"dog"}')
   await page.getByText('Edited.', { exact: true }).waitFor()

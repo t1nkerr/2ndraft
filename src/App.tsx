@@ -441,7 +441,7 @@ export default function App() {
         </div>
       )}
 
-      {setting && <SettingsWindow at={setting} onClose={closeSettings} />}
+      {setting && <SettingsWindow at={setting} onClose={closeSettings} onFolders={refresh} />}
       {finding && <QuickOpen session={session} onClose={() => setFinding(false)} onOpen={openDoc} />}
       {picking && <FolderPicker onClose={() => setPicking(false)} onPick={switchFolder} />}
       {!online && ws && (

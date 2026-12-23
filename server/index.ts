@@ -97,6 +97,9 @@ function resolveInWorkspace(rel: string): string {
 }
 
 const IGNORED_DIRS = new Set(['node_modules', 'dist', 'build', '.git', ...(WIN ? ['AppData', '$RECYCLE.BIN', 'System Volume Information'] : [])])
+/** Hidden folders the user wants to see. */
+let shown = new Set<string>()
+const isHidden = (name: string) => name.startsWith('.') && !shown.has(name)
 const MD_RE = /\.(md|markdown|mdx)$/i
 
 // ---------- folders, as the folder chooser shows them ----------
@@ -196,7 +199,7 @@ async function listDir(rel: string): Promise<TreeNode[]> {
   const dirs: TreeNode[] = []
   const docs: TreeNode[] = []
   for (const e of entries) {
-    if (e.name.startsWith('.')) continue
+    if (isHidden(e.name)) continue
     const childRel = rel ? `${rel}/${e.name}` : e.name
     if (isFolder(e, dir)) {
       if (!IGNORED_DIRS.has(e.name) && !GUARDED.has(path.join(dir, e.name))) dirs.push({ name: e.name, path: childRel, dir: true })
@@ -224,7 +227,7 @@ function allDocs(): Promise<{ paths: string[]; complete: boolean }> {
         continue
       }
       for (const e of entries) {
-        if (e.name.startsWith('.')) continue
+        if (isHidden(e.name)) continue
         const childRel = rel ? `${rel}/${e.name}` : e.name
         if (e.isDirectory()) {
           if (!IGNORED_DIRS.has(e.name) && !GUARDED.has(path.join(root, childRel))) queue.push(childRel)
@@ -235,6 +238,33 @@ function allDocs(): Promise<{ paths: string[]; complete: boolean }> {
   }
   docIndex = { root, at: Date.now(), files: walk() }
   return docIndex.files
+}
+
+/** The hidden folders in this one, at any depth, that have documents to show. Looks for a few seconds at most. */
+async function hiddenFolders(): Promise<string[]> {
+  const root = config.workspace
+  const found = new Set<string>()
+  const until = Date.now() + 3000
+  // `of` is the hidden folder something is in, which has been told of once it has a document.
+  const queue: { rel: string; of: string | null }[] = [{ rel: '', of: null }]
+  while (queue.length && Date.now() < until) {
+    const { rel, of } = queue.shift()!
+    if (of && found.has(of) && !shown.has(of)) continue
+    const entries = await fsp.readdir(path.join(root, rel), { withFileTypes: true }).catch(() => [])
+    for (const e of entries) {
+      const childRel = rel ? `${rel}/${e.name}` : e.name
+      if (isFolder(e, path.join(root, rel))) {
+        if (IGNORED_DIRS.has(e.name) || GUARDED.has(path.join(root, childRel))) continue
+        // A link is shown, but could lead round in a circle.
+        if (e.isSymbolicLink() && rel.split('/').length > 6) continue
+        const dot = e.name.startsWith('.')
+        // One inside another can only be seen when that one is.
+        if (dot && of && !shown.has(of)) continue
+        queue.push({ rel: childRel, of: dot ? e.name : of })
+      } else if (of && MD_RE.test(e.name) && !e.name.startsWith('.')) found.add(of)
+    }
+  }
+  return [...found].sort()
 }
 
 /** The document to show when a folder opens: the one last open there, else the first at its top level. */
@@ -800,6 +830,15 @@ function loadSettings(): Settings {
   }
 }
 
+try {
+  shown = new Set(loadSettings().folders)
+} catch {}
+
+app.get(
+  '/api/hidden',
+  wrap(async (_req, res) => void res.json({ folders: await hiddenFolders() })),
+)
+
 app.get(
   '/api/settings',
   wrap(async (_req, res) => void res.json(loadSettings())),
@@ -808,16 +847,18 @@ app.get(
 app.post(
   '/api/settings',
   wrap(async (req, res) => {
-    const { keys, asks, docAsks } = req.body as Settings
+    const { keys, asks, docAsks, folders } = req.body as Settings
     const isText = (v: unknown) => typeof v === 'string'
     const maybeText = (v: unknown) => v === undefined || isText(v)
     if (keys !== undefined && !(keys && typeof keys === 'object' && !Array.isArray(keys) && Object.values(keys).every(isText))) throw new Error('Those are not shortcuts')
     for (const list of [asks, docAsks])
       if (list !== undefined && !(Array.isArray(list) && list.every((a) => a && isText(a.id) && isText(a.name) && maybeText(a.more)))) throw new Error('Those are not prompts')
-    const next: Settings = { ...loadSettings(), ...(keys && { keys }), ...(asks && { asks }), ...(docAsks && { docAsks }) }
+    if (folders !== undefined && !(Array.isArray(folders) && folders.every((f) => isText(f) && /^\.[^/\\]+$/.test(f)))) throw new Error('Those are not hidden folders')
+    const next: Settings = { ...loadSettings(), ...(keys && { keys }), ...(asks && { asks }), ...(docAsks && { docAsks }), ...(folders && { folders }) }
     fs.mkdirSync(DATA_DIR, { recursive: true })
     fs.writeFileSync(SETTINGS_FILE + '.new', JSON.stringify(next, null, 2))
     fs.renameSync(SETTINGS_FILE + '.new', SETTINGS_FILE)
+    if (folders) shown = new Set(folders)
     res.json({ ok: true })
   }),
 )

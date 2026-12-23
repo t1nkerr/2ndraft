@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { WebSocket } from 'ws'
-import type { ClientMsg, ServerMsg } from '../shared/types'
+import type { ClientMsg, ServerMsg, Settings } from '../shared/types'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const WIN = process.platform === 'win32'
@@ -34,7 +34,7 @@ export interface App {
 }
 
 /** 2ndraft on a folder of its own (with a space in its name), with a stand-in for Codex as the only agent. */
-export async function startApp(files: Record<string, string>, agent = true): Promise<App> {
+export async function startApp(files: Record<string, string>, agent = true, settings?: Settings): Promise<App> {
   const tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), '2ndraft-test-')))
   const folder = path.join(tmp, 'My notes')
   const data = path.join(tmp, 'data')
@@ -43,6 +43,10 @@ export async function startApp(files: Record<string, string>, agent = true): Pro
   for (const [name, text] of Object.entries(files)) {
     fs.mkdirSync(path.dirname(path.join(folder, name)), { recursive: true })
     fs.writeFileSync(path.join(folder, name), text)
+  }
+  if (settings) {
+    fs.mkdirSync(data)
+    fs.writeFileSync(path.join(data, 'settings.json'), JSON.stringify(settings))
   }
   fs.mkdirSync(bin)
   // Node on its own: the folder it is in may hold real agents too.

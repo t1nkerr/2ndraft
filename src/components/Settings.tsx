@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { GripVertical, Keyboard, Plus, RotateCcw, Trash2, X, Zap } from 'lucide-react'
+import { Folder, GripVertical, Keyboard, Plus, RotateCcw, Trash2, X, Zap } from 'lucide-react'
 import type { QuickAsk } from '../../shared/types'
+import { api } from './Sidebar'
 import { keys } from '../keys'
 import { USUAL, prompts, saveSettings, useSettings, type PromptList } from '../settings'
 import { assign, isChanged, keysOf, pressed, promptAction, record, refusal, shortcuts, type Action } from '../shortcuts'
@@ -8,8 +9,8 @@ import { assign, isChanged, keysOf, pressed, promptAction, record, refusal, shor
 /** What to show first: the shortcuts, or the prompts with the cursor in one of them (by id) or in a new one. */
 export type SettingsAt = 'shortcuts' | 'prompts' | 'docPrompts' | { prompt: string | 'new' }
 
-export function SettingsWindow({ at, onClose }: { at: SettingsAt; onClose: () => void }) {
-  const [tab, setTab] = useState<'prompts' | 'shortcuts'>(at === 'shortcuts' ? 'shortcuts' : 'prompts')
+export function SettingsWindow({ at, onClose, onFolders }: { at: SettingsAt; onClose: () => void; /** Other folders are to be shown. */ onFolders: () => void }) {
+  const [tab, setTab] = useState<'prompts' | 'shortcuts' | 'folders'>(at === 'shortcuts' ? 'shortcuts' : 'prompts')
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !e.isComposing && onClose()
     document.addEventListener('keydown', onKey)
@@ -26,8 +27,11 @@ export function SettingsWindow({ at, onClose }: { at: SettingsAt; onClose: () =>
           <button role="tab" aria-selected={tab === 'shortcuts'} onClick={() => setTab('shortcuts')}>
             <Keyboard size={15} /> Shortcuts
           </button>
+          <button role="tab" aria-selected={tab === 'folders'} onClick={() => setTab('folders')}>
+            <Folder size={15} /> Hidden folders
+          </button>
         </nav>
-        {tab === 'prompts' ? <Prompts at={at} /> : <Shortcuts />}
+        {tab === 'prompts' ? <Prompts at={at} /> : tab === 'shortcuts' ? <Shortcuts /> : <Folders onChange={onFolders} />}
         <button className="icon-btn settings-close" title="Close (Esc)" aria-label="Close settings" onClick={onClose}>
           <X size={16} />
         </button>
@@ -115,6 +119,48 @@ function Shortcuts() {
           </section>
         ))}
       </div>
+    </div>
+  )
+}
+
+// ---------- hidden folders ----------
+
+function Switch({ name, on, onChange }: { name: string; on: boolean | 'mixed'; onChange: (on: boolean) => void }) {
+  return (
+    <button className="switch-row" role="switch" aria-checked={on === true} onClick={() => onChange(on !== true)}>
+      <span>{name}</span>
+      <span className={`switch ${on === true ? 'on' : on ? 'some' : ''}`} />
+    </button>
+  )
+}
+
+function Folders({ onChange }: { onChange: () => void }) {
+  const on = useSettings().folders ?? []
+  const [found, setFound] = useState<string[] | null>(null)
+  const [note, setNote] = useState<string | null>(null)
+  useEffect(() => {
+    let gone = false
+    api<{ folders: string[] }>('/api/hidden').then((r) => !gone && setFound(r.folders), (e) => !gone && setNote(e.message))
+    return () => void (gone = true)
+    // One that is shown can have others in it.
+  }, [on.join('/')])
+  // What was chosen in another workspace stays as it is.
+  const show = (names: string[], yes: boolean) => saveSettings({ folders: [...on.filter((f) => !names.includes(f)), ...(yes ? names : [])] }).then(onChange, (e) => setNote(e.message))
+  const many = found?.filter((f) => on.includes(f)).length ?? 0
+  return (
+    <div className="settings-page" role="tabpanel" aria-label="Hidden folders">
+      <h2 className="settings-title">Hidden folders</h2>
+      <div className="settings-note">
+        <p role="status">{note ?? (found?.length === 0 ? 'No hidden folder here has documents in it.' : 'Choose which to show in the left panel.')}</p>
+      </div>
+      {!!found?.length && (
+        <div className="switches">
+          {found.length > 1 && <Switch name="All" on={many === found.length || (many > 0 && 'mixed')} onChange={(yes) => show(found, yes)} />}
+          {found.map((f) => (
+            <Switch key={f} name={f} on={on.includes(f)} onChange={(yes) => show([f], yes)} />
+          ))}
+        </div>
+      )}
     </div>
   )
 }
