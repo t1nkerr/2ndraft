@@ -6,7 +6,7 @@ import { api } from './api'
 export type PromptList = 'asks' | 'docAsks'
 
 /** The quick prompts, until the user changes them. */
-export const USUAL: Record<PromptList, QuickAsk[]> = {
+const USUAL: Record<PromptList, QuickAsk[]> = {
   asks: [
     { id: 'unslop', name: 'Unslop', more: 'Unslop this.' },
     { id: 'shorten', name: 'Shorten', more: 'Make this tighter without losing the point.' },

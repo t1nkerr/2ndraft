@@ -533,7 +533,7 @@ export default function App() {
         </div>
       )}
 
-      {setting && <SettingsWindow at={setting} onClose={closeSettings} onFolders={refresh} text={{ font, setFont, size, setSize }} />}
+      {setting && <SettingsWindow at={setting} onClose={closeSettings} onFolders={refresh} look={{ theme, setTheme, font, setFont, size, setSize }} />}
       {finding && <QuickOpen session={session} onClose={() => setFinding(false)} onOpen={openDoc} />}
       {picking && <FolderPicker onClose={() => setPicking(false)} onPick={switchFolder} />}
       {!online && ws && (

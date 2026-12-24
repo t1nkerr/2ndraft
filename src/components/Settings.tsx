@@ -1,25 +1,27 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Folder, GripVertical, Keyboard, Minus, Plus, RotateCcw, Trash2, Type, X, Zap } from 'lucide-react'
+import { Folder, GripVertical, Keyboard, Minus, Moon, Plus, RotateCcw, Sun, Trash2, Type, X, Zap } from 'lucide-react'
 import type { QuickAsk } from '../../shared/types'
 import { Picker } from './Picker'
 import { api } from './Sidebar'
 import { FONTS, SIZES, fitSize, fontOf } from '../fonts'
 import { keys } from '../keys'
-import { USUAL, prompts, saveSettings, useSettings, type PromptList } from '../settings'
+import { prompts, saveSettings, useSettings, type PromptList } from '../settings'
 import { assign, isChanged, keysOf, pressed, promptAction, record, refusal, shortcuts, type Action } from '../shortcuts'
 
 /** What to show first: the shortcuts, or the prompts with the cursor in one of them (by id) or in a new one. */
 export type SettingsAt = 'shortcuts' | 'prompts' | 'docPrompts' | { prompt: string | 'new' }
 
-/** How documents are shown. */
-interface TextLook {
+/** How the app and the documents in it are shown. */
+interface Look {
+  theme: 'light' | 'dark'
+  setTheme: (theme: 'light' | 'dark') => void
   font: string
   setFont: (id: string) => void
   size: number
   setSize: (size: number) => void
 }
 
-export function SettingsWindow({ at, onClose, onFolders, text }: { text: TextLook; at: SettingsAt; onClose: () => void; /** Other folders are to be shown. */ onFolders: () => void }) {
+export function SettingsWindow({ at, onClose, onFolders, look }: { look: Look; at: SettingsAt; onClose: () => void; /** Other folders are to be shown. */ onFolders: () => void }) {
   const [tab, setTab] = useState<'prompts' | 'shortcuts' | 'appearance' | 'folders'>(at === 'shortcuts' ? 'shortcuts' : 'prompts')
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !e.isComposing && onClose()
@@ -44,7 +46,7 @@ export function SettingsWindow({ at, onClose, onFolders, text }: { text: TextLoo
             <Folder size={15} /> Hidden folders
           </button>
         </nav>
-        {tab === 'prompts' ? <Prompts at={at} /> : tab === 'shortcuts' ? <Shortcuts /> : tab === 'appearance' ? <Appearance {...text} /> : <Folders onChange={onFolders} />}
+        {tab === 'prompts' ? <Prompts at={at} /> : tab === 'shortcuts' ? <Shortcuts /> : tab === 'appearance' ? <Appearance {...look} /> : <Folders onChange={onFolders} />}
         <button className="icon-btn settings-close" title="Close (Esc)" aria-label="Close settings" onClick={onClose}>
           <X size={16} />
         </button>
@@ -55,15 +57,24 @@ export function SettingsWindow({ at, onClose, onFolders, text }: { text: TextLoo
 
 // ---------- appearance ----------
 
-function Appearance({ font, setFont, size, setSize }: TextLook) {
+function Appearance({ theme, setTheme, font, setFont, size, setSize }: Look) {
   const sizes = SIZES.includes(size) ? SIZES : [...SIZES, size].sort((a, b) => a - b)
   return (
     <div className="settings-page" role="tabpanel" aria-label="Appearance">
       <h2 className="settings-title">Appearance</h2>
       <div className="settings-note">
-        <p>How documents look here. Your files stay the same.</p>
+        <p>How things look here. Your files stay the same.</p>
       </div>
       <div className="look">
+        <span>Theme</span>
+        <span className="look-theme" role="group" aria-label="Theme">
+          <button aria-pressed={theme === 'light'} onClick={() => setTheme('light')}>
+            <Sun size={13} /> Light
+          </button>
+          <button aria-pressed={theme === 'dark'} onClick={() => setTheme('dark')}>
+            <Moon size={13} /> Dark
+          </button>
+        </span>
         <span>Font</span>
         <Picker className="look-font" label="Font" value={fontOf(font).id} choices={FONTS.map((f) => ({ id: f.id, name: f.name, font: f.family }))} onPick={setFont}>
           <span className="pill-value">{fontOf(font).name}</span>
@@ -81,7 +92,6 @@ function Appearance({ font, setFont, size, setSize }: TextLook) {
           </button>
         </span>
       </div>
-      <p className="look-sample">The quick brown fox jumps over the lazy dog.</p>
     </div>
   )
 }
@@ -274,7 +284,10 @@ function Rows({ list, title, where, first }: { list: PromptList; title: string; 
     next.splice(to, 0, asks[from])
     change(next)
   }
-  const missing = USUAL[list].filter((u) => !asks.some((a) => a.id === u.id))
+  const remove = (a: QuickAsk) => {
+    const empty = !a.name.trim() && !a.more?.trim()
+    if (empty || confirm(`Delete “${a.name.trim() || 'Untitled'}”?`)) change(asks.filter((x) => x !== a))
+  }
 
   return (
     <section aria-label={title}>
@@ -330,7 +343,7 @@ function Rows({ list, title, where, first }: { list: PromptList; title: string; 
             <span className="prompt-keys">
               <Keys action={promptAction(list, a)} onNote={setNote} />
             </span>
-            <button className="icon-btn" title="Delete" aria-label={`Delete ${a.name || 'New prompt'}`} onClick={() => change(asks.filter((x) => x !== a))}>
+            <button className="icon-btn" title="Delete" aria-label={`Delete ${a.name || 'New prompt'}`} onClick={() => remove(a)}>
               <Trash2 size={14} />
             </button>
           </li>
@@ -340,11 +353,6 @@ function Rows({ list, title, where, first }: { list: PromptList; title: string; 
         <button className="btn small" onClick={add}>
           <Plus size={13} /> Add prompt
         </button>
-        {missing.length > 0 && (
-          <button className="btn small ghost" onClick={() => change([...asks, ...missing])}>
-            <RotateCcw size={12} /> Restore built-in
-          </button>
-        )}
       </div>
     </section>
   )

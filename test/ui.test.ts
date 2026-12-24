@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { after, before, test } from 'node:test'
-import { chromium, type Browser, type Page } from 'playwright-core'
+import { chromium, type Browser, type Dialog, type Page } from 'playwright-core'
 import { startApp, type App } from './app'
 
 // The built app in the Chrome that is installed here. Needs `npm run build` first.
@@ -174,7 +174,25 @@ test('quick prompts are made, changed and moved in the settings', async () => {
   await pane.getByRole('button', { name: 'Shorten' }).click({ button: 'right' })
   assert.match(await row('Shorten').getByLabel('Instructions').inputValue(), /tighter/)
   await row('Shorten').getByLabel('Instructions').fill('Half as long.')
-  await settings.getByRole('button', { name: 'Delete House style' }).click()
+  // Deleting asks first, unless there is nothing in it to lose.
+  const questions: string[] = []
+  const remove = async (name: string, yes: boolean) => {
+    const answer = (d: Dialog) => {
+      questions.push(d.message())
+      return yes ? d.accept() : d.dismiss()
+    }
+    page.on('dialog', answer)
+    await selected.getByRole('button', { name: `Delete ${name}`, exact: true }).click()
+    page.off('dialog', answer)
+  }
+  await remove('House style', false)
+  assert.equal(await row('House style').count(), 1)
+  await selected.getByRole('button', { name: 'Add prompt' }).click()
+  await remove('New prompt', false)
+  await row('New prompt').waitFor({ state: 'detached' })
+  await remove('House style', true)
+  await row('House style').waitFor({ state: 'detached' })
+  assert.deepEqual(questions, ['Delete “House style”?', 'Delete “House style”?'])
   await close()
   assert.equal(await pane.getByRole('button', { name: 'House style' }).count(), 0)
   await pane.getByRole('button', { name: 'Shorten' }).click()
@@ -288,7 +306,7 @@ test('the toolbar stays put when the cursor goes from a heading to the text', as
   assert.equal(at.Body, at['Heading 1'])
 })
 
-test('the font and size are picked in the settings and kept', async () => {
+test('the theme, font and size are picked in the settings and kept', async () => {
   const family = () => page.locator('.editor-pane:not(.behind) .prose').evaluate((el) => getComputedStyle(el).fontFamily)
   assert.match(await family(), /^Calibri, Carlito/)
   const settings = page.getByRole('dialog', { name: 'Settings' })
@@ -317,11 +335,23 @@ test('the font and size are picked in the settings and kept', async () => {
   assert.equal(await size(), '23px')
   await settings.getByRole('button', { name: 'Font', exact: true }).click()
   await page.getByRole('option', { name: 'Georgia' }).click()
+  // The theme: both ways, and the one that was not there at first is kept.
+  const theme = () => page.evaluate(() => document.documentElement.dataset.theme)
+  const was = await theme()
+  const [first, other] = was === 'dark' ? ['Dark', 'Light'] : ['Light', 'Dark']
+  const pick = (name: string) => settings.getByRole('button', { name, exact: true })
+  assert.equal(await pick(first).getAttribute('aria-pressed'), 'true')
+  await pick(other).click()
+  assert.equal(await theme(), other.toLowerCase())
+  assert.equal(await pick(first).getAttribute('aria-pressed'), 'false')
   await page.reload()
   await page.locator('.editor-pane:not(.behind)').getByText('The cat sat').waitFor()
   assert.match(await family(), /^Georgia/)
   assert.equal(await size(), '23px')
+  assert.equal(await theme(), other.toLowerCase())
   await open()
+  await pick(first).click()
+  assert.equal(await theme(), was)
   await settings.getByRole('button', { name: 'Text size', exact: true }).click()
   await page.getByRole('option', { name: '17', exact: true }).click()
   await page.keyboard.press('Escape')
