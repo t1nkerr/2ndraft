@@ -2591,7 +2591,7 @@ kbd {
   position: relative;
   display: flex;
   align-items: center;
-  flex: 0 1 auto;
+  flex: 0 100 auto;
   min-width: 72px;
   max-width: 230px;
   height: 30px;
@@ -2604,7 +2604,7 @@ kbd {
 }
 .tab.on {
   /* The others give way first. */
-  flex-shrink: 0;
+  flex-shrink: 1;
   background: var(--tab-on);
   color: var(--ink);
   box-shadow: 0 0 0 1px var(--tab-line);
@@ -2969,6 +2969,17 @@ kbd {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.send-now {
+  flex: none;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-weight: 500;
+  color: var(--accent);
+}
+.send-now:hover {
+  background: var(--accent-soft);
 }
 .about {
   display: inline-flex;
@@ -3403,6 +3414,42 @@ kbd {
   max-height: 180px;
   border: 1px solid var(--line);
   border-radius: 10px;
+}
+
+.held-files,
+.sent-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.held-files {
+  padding: 2px 0 6px;
+}
+.sent-files {
+  justify-content: flex-end;
+}
+.file-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.file-chip svg {
+  flex: none;
+}
+.file-chip > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.held-files .file-chip {
+  padding-right: 3px;
 }
 
 /* ---------- what a button is for ---------- */

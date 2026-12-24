@@ -1,12 +1,12 @@
 import path from 'node:path'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
-import { effortFor, modelFor } from '../shared/types'
-import type { AgentId, AgentModels, ChatMessage, ChatPart, ClientMsg, ReviewEvent, ServerMsg, SessionMeta } from '../shared/types'
+import { sentName, effortFor, modelFor } from '../shared/types'
+import type { AgentId, AgentModels, ChatMessage, ClientMsg, ReviewEvent, ServerMsg, SessionMeta } from '../shared/types'
 import { AGENTS, agentName, agentProduct, isAgent } from '../shared/agents'
 import type { Hub } from './index'
 import { docTools, type DocToolServer } from './doctools'
-import { harnesses, type Harness, type HarnessSession, type Out, type Turn } from './harness'
+import { harnesses, type Harness, type HarnessSession, type Out, type Steer, type Turn } from './harness'
 import { checkName, WIN, within } from './platform'
 import { clip, isDocTool, toolLabel, uid } from './harness/util'
 
@@ -70,6 +70,22 @@ export function chatImage(dataDir: string, name: string): { path: string; type: 
   return ext && fs.existsSync(file) ? { path: file, type: IMAGE_TYPES[ext] } : null
 }
 
+/** Keep any other file that goes with a chat message, under its own name in a folder of its own. */
+export async function keepChatFile(dataDir: string, name: string, data: Buffer): Promise<string> {
+  // The end of a long name says what it is.
+  const safe = path.basename(name.replace(/[<>:"|?*\\/\x00-\x1f]/g, '_')).slice(-120).replace(/^[. ]+|[. ]+$/g, '') || 'file'
+  const kept = `${uid()}/${safe}`
+  await fsp.mkdir(path.join(dataDir, 'files', path.dirname(kept)), { recursive: true })
+  await fsp.writeFile(path.join(dataDir, 'files', kept), data)
+  return kept
+}
+
+/** Where a kept file is, or null when there is none. */
+function chatFile(dataDir: string, kept: string): string | null {
+  const file = path.join(dataDir, 'files', kept)
+  return /^[\w-]+\/[^\\/]+$/.test(kept) && !kept.endsWith('/..') && fs.existsSync(file) ? file : null
+}
+
 interface Run {
   abort: AbortController
   stopped: boolean
@@ -78,11 +94,18 @@ interface Run {
   /** The other documents that were open when it was sent. */
   others: string[]
   byFile: boolean
+  /** Gives the agent another message. Null while it cannot take one. */
+  steer: Steer | null
+  /** Settled once it is known whether it can. */
+  ready: Promise<void>
+  /** Show a message it was given, and what it does from then on below it. */
+  heard: (msg: ChatMessage) => void
   /** Note that the turn changed a document. */
   edited: (abs: string, changes: number) => void
 }
 
 type SendMsg = Extract<ClientMsg, { t: 'chat.send' }>
+type SteerMsg = Extract<ClientMsg, { t: 'chat.steer' }>
 
 
 /** Claude sessions keep their bare id, as they always have here; the others carry their agent in front. */
@@ -167,7 +190,7 @@ export class ChatManager {
 
   /** The agents that can be talked to on this computer. */
   agents() {
-    return AGENTS.map((a) => ({ ...a, available: !!harnesses[a.id].bin, edits: harnesses[a.id].edits }))
+    return AGENTS.map((a) => ({ ...a, available: !!harnesses[a.id].bin, edits: harnesses[a.id].edits, steers: !!harnesses[a.id].steers }))
   }
 
   private offers = new Map<AgentId, { at: number; offer: Promise<AgentModels> }>()
@@ -516,7 +539,7 @@ export class ChatManager {
    * The note in front of each message: only what the agent cannot find out for
    * itself, which is what is open and what the user is pointing at. The document's text is not sent; the agent reads it when it needs to.
    */
-  private buildContext(abs: string | null, chat: Chat, md: string | null, msg: SendMsg, byFile: boolean, intro: string | null) {
+  private buildContext(abs: string | null, chat: Chat, md: string | null, msg: Pick<SendMsg, 'text' | 'files' | 'thread' | 'kind' | 'selection' | 'events'>, byFile: boolean, intro: string | null) {
     const lines: string[] = []
     if (intro) lines.push(intro)
     if (!abs) lines.push('No document is open.')
@@ -536,6 +559,8 @@ export class ChatManager {
       if (abs && md !== null) chat.views[abs] = md
     }
 
+    const files = (msg.files ?? []).flatMap((f) => chatFile(this.dataDir, f) ?? [])
+    if (files.length) lines.push(`<attached_files>\n${files.join('\n')}\n</attached_files>`)
     if (msg.selection?.text) lines.push(`<selected_text>\n${clip(msg.selection.text, 4000)}\n</selected_text>`)
     // Asked from a spot in the document with nothing selected: "here" means there.
     else if (msg.kind === 'inline' && msg.selection?.block) lines.push(`The cursor is in the passage that begins: “${clip(msg.selection.block, 160)}”`)
@@ -546,17 +571,73 @@ export class ChatManager {
     return `<second_draft>\n${lines.join('\n')}\n</second_draft>\n\n${open}\n${msg.text}\n${close}`
   }
 
+  /** Ask the editor about a document. One whose tab was closed in the meantime is opened again. */
+  private async askEditor<T>(chat: Chat, doc: string, method: string, params?: any): Promise<T> {
+    await this.hub.ensureOpen(doc, chat.id)
+    return this.hub.rpc<T>(doc, chat.id, method, params)
+  }
+
+  private imagesOf = (msg: { images?: string[] }) => (msg.images ?? []).flatMap((name) => chatImage(this.dataDir, name) ?? [])
+
+  private userMessage = (id: string, msg: SendMsg | SteerMsg, images: { path: string }[]): ChatMessage => ({
+    id,
+    role: 'user',
+    text: msg.text,
+    images: images.length ? images.map((i) => path.basename(i.path)) : undefined,
+    files: msg.files?.length ? msg.files : undefined,
+    kind: msg.kind || 'chat',
+    selection: msg.selection?.text ? clip(msg.selection.text, 280) : undefined,
+    doc: msg.path ?? undefined,
+  })
+
+  /** Give the agent another message while it works. False when it finished first, or cannot take one. */
+  async steer(id: string, abs: string | null, others: string[], msg: SteerMsg): Promise<boolean> {
+    const chat = this.chats.get(id)
+    const run = chat?.run
+    if (!chat || !run) return false
+    await run.ready
+    const markdown = abs ? (await this.askEditor<{ markdown: string }>(chat, abs, 'getMarkdown')).markdown : null
+    if (!run.steer || run.stopped) return false
+    const images = this.imagesOf(msg)
+    // What the user did with suggestions is told with the next message that starts a turn.
+    if (!(await run.steer(this.buildContext(abs, chat, markdown, { ...msg, events: [] }, run.byFile, null), images))) return false
+    run.doc = abs
+    run.others = others
+    run.heard(this.userMessage(msg.id, msg, images))
+    return true
+  }
+
   async send(id: string, abs: string | null, others: string[], msg: SendMsg) {
     const loaded = await this.load(id)
     if (!loaded || loaded.run) return
     const chat: Chat = loaded
     const h = harnesses[chat.agent]
     const name = agentName(chat.agent)
-    if (!chat.title) chat.title = clip(msg.text, 70) || 'Image'
+    const title = clip(msg.text, 70) || (msg.files?.length ? sentName(msg.files[0]) : 'Image')
+    if (!chat.title) chat.title = title
 
     const byFile = h.edits === 'files'
-    const reply: ChatMessage = { id: uid(), role: 'assistant', parts: [] }
+    const blank = (): ChatMessage => ({ id: uid(), role: 'assistant', parts: [] })
+    let reply = blank()
+    /** One for each message it was given. */
+    let replies = [reply]
+    let settle!: () => void
     const run: Run = {
+      steer: null,
+      ready: new Promise((r) => (settle = r)),
+      heard: (msg) => {
+        // Nothing was said to the one before yet.
+        if (!reply.parts!.length && !reply.edits) {
+          clearTimeout(this.flushTimers.get(reply.id))
+          this.flushTimers.delete(reply.id)
+          chat.messages = chat.messages.filter((m) => m !== reply)
+          replies = replies.filter((m) => m !== reply)
+        }
+        reply = blank()
+        replies.push(reply)
+        chat.messages.push(msg, reply)
+        this.pushState(chat)
+      },
       abort: new AbortController(),
       stopped: false,
       doc: abs,
@@ -573,20 +654,10 @@ export class ChatManager {
     }
     chat.run = run
 
-    const images = (msg.images ?? []).flatMap((name) => chatImage(this.dataDir, name) ?? [])
-    const userMsg: ChatMessage = {
-      id: uid(),
-      role: 'user',
-      text: msg.text,
-      images: images.length ? images.map((i) => path.basename(i.path)) : undefined,
-      kind: msg.kind || 'chat',
-      selection: msg.selection?.text ? clip(msg.selection.text, 280) : undefined,
-      doc: msg.path ?? undefined,
-    }
-    chat.messages.push(userMsg, reply)
+    const images = this.imagesOf(msg)
+    chat.messages.push(this.userMessage(uid(), msg, images), reply)
     this.pushState(chat)
 
-    const parts = reply.parts!
     // One failure is reported once, however many layers pass it along.
     let failed = false
     const fail = (message: string) => {
@@ -596,7 +667,10 @@ export class ChatManager {
       chat.messages.push(notice)
       this.emit(chat, notice, true)
     }
-    const findTool = (tid: string) => parts.find((p): p is Extract<ChatPart, { type: 'tool' }> => p.type === 'tool' && p.id === tid)
+    /** A tool call may end, and a paragraph go on, above a message that came in between. */
+    const findTool = (tid: string) => {
+      for (const at of replies) for (const part of at.parts!) if (part.type === 'tool' && part.id === tid) return { at, part }
+    }
     const out: Out = {
       session: (sid) => {
         if (sid !== chat.sid || keyOf(chat.agent, sid) !== chat.id) this.rekey(chat, sid)
@@ -604,25 +678,31 @@ export class ChatManager {
         this.setCurrent(chat.cwd, chat.id)
       },
       text: (chunk, fresh) => {
-        const last = parts[parts.length - 1]
-        if (!fresh && last?.type === 'text') last.text += chunk
-        else if (chunk || fresh) parts.push({ type: 'text', text: chunk })
+        const at = replies.findLast((r) => r.parts!.length) ?? reply
+        const last = at.parts!.at(-1)
+        if (!fresh && last?.type === 'text') {
+          last.text += chunk
+          return this.emit(chat, at)
+        }
+        if (chunk || fresh) reply.parts!.push({ type: 'text', text: chunk })
         this.emit(chat, reply)
       },
       tool: (tid, toolName, input, label) => {
         const have = findTool(tid)
         const words = label ?? (have && input === undefined ? null : toolLabel(toolName, input))
         if (have) {
-          if (words) Object.assign(have, { detail: undefined }, words)
-        } else parts.push({ type: 'tool', id: tid, name: toolName, status: 'running', ...(words ?? toolLabel(toolName, input)) })
+          if (words) Object.assign(have.part, { detail: undefined }, words)
+          return this.emit(chat, have.at)
+        }
+        reply.parts!.push({ type: 'tool', id: tid, name: toolName, status: 'running', ...(words ?? toolLabel(toolName, input)) })
         this.emit(chat, reply)
       },
       toolDone: (tid, ok, result) => {
-        const part = findTool(tid)
-        if (!part) return
-        part.status = ok ? 'done' : 'error'
-        if (result) part.result = result
-        this.emit(chat, reply)
+        const have = findTool(tid)
+        if (!have) return
+        have.part.status = ok ? 'done' : 'error'
+        if (result) have.part.result = result
+        this.emit(chat, have.at)
       },
       fail,
       get stopped() {
@@ -633,11 +713,7 @@ export class ChatManager {
     let offered: { url: string; close: () => void } | null = null
     try {
       if (!h.bin) throw new Error(`${agentProduct(chat.agent)} is not installed on this computer.`)
-      /** Ask the editor about a document. One whose tab was closed in the meantime is opened again. */
-      const ask = async <T>(doc: string, method: string, params?: any): Promise<T> => {
-        await this.hub.ensureOpen(doc, chat.id)
-        return this.hub.rpc<T>(doc, chat.id, method, params)
-      }
+      const ask = <T>(doc: string, method: string, params?: any) => this.askEditor<T>(chat, doc, method, params)
       const markdown = abs ? (await ask<{ markdown: string }>(abs, 'getMarkdown')).markdown : null
       // An agent that edits the file must find in it what the editor shows.
       if (abs && markdown !== null && byFile) await this.hub.writeThrough(abs, chat.id, markdown)
@@ -654,7 +730,7 @@ export class ChatManager {
       const tools = docTools({
         agent: chat.agent,
         doc: async (named, create) => {
-          const { doc, created } = named ? await findDoc(chat.cwd, named, !!create) : { doc: abs, created: false }
+          const { doc, created } = named ? await findDoc(chat.cwd, named, !!create) : { doc: run.doc, created: false }
           if (!doc) throw new Error('No document is open in the editor. Name one with `path`, relative to the folder.')
           return {
             name: within(chat.cwd, doc) ?? doc,
@@ -681,7 +757,7 @@ export class ChatManager {
         forkOf: chat.started ? undefined : chat.forkOf,
         wantSid: chat.agent === 'claude' ? chat.id : undefined,
         // What it is about, never the name the user gave it here.
-        title: clip(msg.text, 70) || 'Image',
+        title,
         prompt,
         images,
         instructions,
@@ -691,6 +767,10 @@ export class ChatManager {
         mcpUrl: offered.url,
         tools,
         signal: run.abort.signal,
+        steerable: (steer) => {
+          run.steer = steer
+          settle()
+        },
       }
       if (!h.bin) throw new Error(`${agentProduct(chat.agent)} was not found on this computer. Install it, sign in, then start 2ndraft again.`)
       await h.run(turn, out)
@@ -701,14 +781,17 @@ export class ChatManager {
         const now = await ask<{ markdown: string }>(abs, 'getMarkdown').catch(() => null)
         if (now) chat.views[abs] = now.markdown
       }
-      if (!run.stopped && !parts.length) fail(`${name} finished without saying anything.`)
+      if (!run.stopped && !replies.some((r) => r.parts!.length)) fail(`${name} finished without saying anything.`)
     } catch (e: any) {
       if (!run.stopped) fail(`Could not reach ${name}: ${e?.message || e}`)
     } finally {
       offered?.close()
-      for (const p of parts) {
-        if (p.type === 'tool' && p.status === 'running') p.status = run.stopped ? 'error' : 'done'
-      }
+      run.steer = null
+      settle()
+      for (const r of replies)
+        for (const p of r.parts!) {
+          if (p.type === 'tool' && p.status === 'running') p.status = run.stopped ? 'error' : 'done'
+        }
       if (run.stopped) chat.messages.push({ id: uid(), role: 'notice', text: 'Stopped.' })
       chat.run = null
       chat.syncedAt = Date.now()

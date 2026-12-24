@@ -10,7 +10,7 @@ export const harnesses: Record<AgentId, Harness> = {
   codex,
   pi,
   kimi: acpHarness('kimi', 'kimi', ['acp'], process.env.SECOND_DRAFT_KIMI_PATH),
-  agy: acpHarness('agy', 'agy', ['acp'], process.env.SECOND_DRAFT_AGY_PATH),
+  agy: acpHarness('agy', 'agy', ['acp'], process.env.SECOND_DRAFT_AGY_PATH, true),
 }
 
-export type { Harness, HarnessSession, Out, Turn } from './types'
+export type { Harness, HarnessSession, Out, Steer, Turn } from './types'

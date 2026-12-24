@@ -57,6 +57,7 @@ export const claude: Harness = {
   edits: 'tools',
   ownsInstructions: true,
   canFork: true,
+  steers: true,
 
   /** What Claude Code's own model menu offers, older versions included. Asking starts it but sends no message. */
   async models() {
@@ -151,23 +152,36 @@ export const claude: Harness = {
   },
 
   async run(turn: Turn, out: Out) {
-    let finish!: () => void
-    const finished = new Promise<void>((r) => (finish = r))
+    let over = false
+    let wake = () => {}
+    const finish = () => {
+      over = true
+      turn.steerable(null)
+      wake()
+    }
     const sessionId = turn.sid ?? turn.wantSid ?? uid()
-    const content = [
-      ...turn.images.map((i) => ({ type: 'image', source: { type: 'base64', media_type: i.type, data: fs.readFileSync(i.path, 'base64') } })),
-      { type: 'text', text: turn.prompt },
-    ]
-    async function* input(): AsyncGenerator<SDKUserMessage> {
-      yield {
+    const message = (text: string, images: Turn['images']) =>
+      ({
         type: 'user',
-        message: { role: 'user', content },
+        uuid: uid(),
+        message: {
+          role: 'user',
+          content: [...images.map((i) => ({ type: 'image', source: { type: 'base64', media_type: i.type, data: fs.readFileSync(i.path, 'base64') } })), { type: 'text', text }],
+        },
         parent_tool_use_id: null,
         session_id: sessionId,
-      } as SDKUserMessage
-      // Keep the input open until the turn ends: in-process tools and
+      }) as SDKUserMessage
+    const toSay = [message(turn.prompt, turn.images)]
+    /** Messages sent while it worked that it has not taken up yet. */
+    const unheard = new Set<string>()
+    async function* input(): AsyncGenerator<SDKUserMessage> {
+      // Kept open until the turn ends: in-process tools and
       // permission checks are answered over it.
-      await finished
+      while (!over) {
+        const next = toSay.shift()
+        if (next) yield next
+        else await new Promise<void>((r) => (wake = r))
+      }
     }
 
     const abort = new AbortController()
@@ -181,6 +195,8 @@ export const claude: Harness = {
         model: turn.model || undefined,
         effort: turn.effort as EffortLevel | undefined,
         includePartialMessages: true,
+        // Says when a message sent while it worked is taken up.
+        extraArgs: { 'replay-user-messages': null },
         pathToClaudeCodeExecutable: claude.bin ?? undefined,
         abortController: abort,
         // No permissionMode: Claude Code then starts in the one from the user's settings, as in their terminal.
@@ -208,6 +224,16 @@ export const claude: Harness = {
     }
     turn.signal.addEventListener('abort', onStop, { once: true })
 
+    turn.steerable(async (text, images) => {
+      if (over) return false
+      const more = message(text, images)
+      unheard.add(more.uuid!)
+      toSay.push(more)
+      wake()
+      return true
+    })
+    let patience: NodeJS.Timeout | undefined
+
     // Tool calls being streamed for the current API message, by content block index.
     let blocks = new Map<number, { id: string; name: string; json: string } | null>()
     const streamedText = new Set<string>()
@@ -215,6 +241,7 @@ export const claude: Harness = {
 
     try {
       for await (const m of q as AsyncIterable<any>) {
+        clearTimeout(patience)
         if (m.type === 'system' && m.subtype === 'init') {
           if (m.session_id) out.session(m.session_id)
         } else if (m.type === 'stream_event') {
@@ -258,6 +285,7 @@ export const claude: Harness = {
             else if (b.type === 'text' && b.text && !streamedText.has(m.message.id)) out.text(b.text, true)
           }
         } else if (m.type === 'user') {
+          if (m.isReplay) unheard.delete(m.uuid)
           if (m.parent_tool_use_id) continue
           const content = m.message?.content
           if (!Array.isArray(content)) continue
@@ -275,11 +303,16 @@ export const claude: Harness = {
             )
           } else if (m.is_error && !out.stopped) {
             out.fail(failureText(typeof m.result === 'string' ? m.result : ''))
+          } else if (unheard.size && !out.stopped) {
+            // One came just as it finished: it answers that next.
+            patience = setTimeout(finish, 15000)
+            continue
           }
           finish()
         }
       }
     } finally {
+      clearTimeout(patience)
       finish()
       turn.signal.removeEventListener('abort', onStop)
     }

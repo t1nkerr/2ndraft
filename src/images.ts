@@ -38,4 +38,13 @@ export async function keepImage(file: File): Promise<string> {
   return said.name
 }
 
+/** Hand any other file to the server. A document of the open folder comes back as that, everything else as the name its copy is kept under. */
+export async function keepFile(file: File): Promise<{ name?: string; doc?: string }> {
+  const res = await fetch(`/api/chat-file?name=${encodeURIComponent(file.name)}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file })
+  if (res.status === 413) throw new Error(`“${file.name}” is too large. The limit is 100 MB.`)
+  const said = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(said.error || `“${file.name}” could not be added.`)
+  return said
+}
+
 export const imageUrl = (name: string) => `/chat-image/${name}`

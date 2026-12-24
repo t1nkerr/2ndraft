@@ -66,7 +66,7 @@ function ReplyBox({
   submitLabel,
   initial = '',
 }: {
-  placeholder: string
+  placeholder?: string
   onSubmit: (text: string) => void
   onCancel?: () => void
   autoFocus?: boolean
@@ -445,7 +445,7 @@ export function Margin(p: MarginProps) {
                 <Said by={r.author} ts={r.ts} text={r.text} deletes={0} onEdit={(text) => p.onEdit(t.id, r.id, text)} onDelete={() => p.onDelete(t.id, r.id)} />
               </div>
             ))}
-            <ReplyBox placeholder={`Reply, or @${p.agent}`} submitLabel="Reply" onSubmit={(text) => p.onReply(t.id, text)} />
+            <ReplyBox submitLabel="Reply" onSubmit={(text) => p.onReply(t.id, text)} />
           </>,
         )
       })}

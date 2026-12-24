@@ -830,6 +830,59 @@ test('asks before a document goes to the Trash or an agent is stopped', async ()
   await page.waitForFunction((n) => document.querySelectorAll('[aria-label="Open chats"] .tab').length === n, count - 1)
 })
 
+test('a message waits for the agent, or is sent while it works', async () => {
+  const chat = page.locator('.chat')
+  const last = async (n: number) => (await chat.locator('.msg').allInnerTexts()).slice(-n).map((t) => t.trim())
+  const now = chat.getByRole('button', { name: 'Send now' })
+  await page.getByRole('button', { name: 'New chat', exact: true }).click()
+  await ask('LISTEN')
+  await chat.getByText('Listening.').waitFor()
+  await ask('go left')
+  await now.waitFor()
+  // Waiting, it is not among the messages.
+  assert.equal(await chat.locator('.msg.user').count(), 1)
+  await now.click()
+  await chat.getByText('Steered: go left').waitFor()
+  await now.waitFor({ state: 'detached' })
+  assert.deepEqual((await last(3)).map((t) => t.split('\n')[0]), ['Listening.', 'go left', 'Steered: go left'])
+  // With the keys it does not wait at all.
+  await ask('LISTEN')
+  await chat.getByText('Listening.').nth(1).waitFor()
+  await chat.locator('textarea').fill('go right')
+  await page.keyboard.press(`${MOD}+Enter`)
+  await chat.getByText('Steered: go right').waitFor()
+  // Left alone, it goes out when the agent is done.
+  await ask('LISTEN')
+  await chat.getByText('Listening.').nth(2).waitFor()
+  await ask('later')
+  await chat.locator('textarea').fill('go on')
+  await page.keyboard.press(`${MOD}+Enter`)
+  await chat.getByText('Heard: later').waitFor()
+  assert.equal(await chat.locator('.queued').count(), 0)
+})
+
+test('any file can be dropped into the chat', async () => {
+  const chat = page.locator('.chat')
+  const drop = async (...files: [name: string, type: string, text: string][]) => {
+    const data = await page.evaluateHandle((files) => {
+      const d = new DataTransfer()
+      for (const [name, type, text] of files) d.items.add(new File([text], name, { type }))
+      return d
+    }, files)
+    await chat.dispatchEvent('drop', { dataTransfer: data })
+  }
+  const box = chat.locator('textarea')
+  await drop(['Report.pdf', 'application/pdf', '%PDF'], ['Broken.png', 'image/png', 'not a picture'], ['Other.md', '', fs.readFileSync(path.join(app.folder, 'sub/Other.md'), 'utf8')])
+  await chat.getByRole('button', { name: 'Remove Broken.png' }).click()
+  // One of the folder's own documents is named, not copied.
+  await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>('.chat textarea')!.value === '@sub/Other.md ')
+  await box.fill('')
+  await chat.getByRole('button', { name: 'Send', exact: true }).click()
+  await chat.locator('.msg.user').last().getByText('Report.pdf').waitFor()
+  assert.equal(await chat.locator('.held-files').count(), 0)
+  assert.equal(await chat.locator('.msg.user').last().locator('.file-chip').count(), 1)
+})
+
 test('says what to do when there is no agent', async () => {
   const bare = await startApp({ 'a.md': 'a\n' }, false)
   const window = await browser.newPage()

@@ -72,7 +72,7 @@ const SHORTCUTS: { name: string; rows: Action[] }[] = [
   },
   {
     name: 'Agents',
-    rows: [text('ask', 'Ask here', '⇧⌘K'), app('chat', 'Go to chat', '⌘J')],
+    rows: [text('ask', 'Ask here', '⇧⌘K'), app('chat', 'Go to chat', '⌘J'), fixed('Send without waiting', '⌘↩')],
   },
   {
     name: 'Documents',

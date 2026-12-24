@@ -1,5 +1,6 @@
 import type { SettingsAt } from './Settings'
 import { prompts, useSettings } from '../settings'
+import { keys, mod } from '../keys'
 import { keysFor, keysForPrompt } from '../shortcuts'
 import { AgentIcon } from './AgentIcon'
 import { Logo } from './Logo'
@@ -28,10 +29,11 @@ import {
   History,
   Clock,
   AtSign,
+  Paperclip,
 } from 'lucide-react'
-import { type QuickAsk, effortFor, modelFor, type AgentModels, type ChatMessage, type ChatPart, type SessionMeta } from '../../shared/types'
-import { chatTitle, useSession, type ChatTab, type Doc, type Session } from '../session'
-import { imagesIn, imageUrl, pastedImages } from '../images'
+import { type QuickAsk, sentName, effortFor, modelFor, type AgentModels, type ChatMessage, type ChatPart, type SessionMeta } from '../../shared/types'
+import { chatTitle, mention as mentionOf, useSession, type ChatTab, type Doc, type Session } from '../session'
+import { imageUrl, pastedImages } from '../images'
 import { resolveInFolder, selectionContext } from './EditorPane'
 import { confirm } from './Confirm'
 import { Picker } from './Picker'
@@ -160,6 +162,16 @@ const Message = memo(function Message({ m, session, live, agent, about }: { m: C
               <a key={n} href={imageUrl(n)} target="_blank" rel="noreferrer" title="Open the image">
                 <img src={imageUrl(n)} alt="Sent image" />
               </a>
+            ))}
+          </div>
+        )}
+        {m.files && (
+          <div className="sent-files">
+            {m.files.map((f) => (
+              <span key={f} className="file-chip">
+                <Paperclip size={12} />
+                <span title={sentName(f)}>{sentName(f)}</span>
+              </span>
             ))}
           </div>
         )}
@@ -335,9 +347,9 @@ export function ChatPanel(p: PanelProps) {
         setOver(false)
         if (!chat || !e.dataTransfer.types.includes('Files')) return
         e.preventDefault()
-        const images = imagesIn(e.dataTransfer)
-        if (!images.length) return p.onError('Only images can be dropped into the chat.')
-        void session.addImages(chat.key, images)
+        const files = Array.from(e.dataTransfer.items).flatMap((i) => (i.kind !== 'file' || i.webkitGetAsEntry?.()?.isDirectory ? [] : (i.getAsFile() ?? [])))
+        if (!files.length) return p.onError('Folders cannot be dropped into the chat, only files.')
+        void session.addFiles(chat.key, files)
         setFocus((n) => n + 1)
       }}
     >
@@ -434,7 +446,7 @@ function Chat({ session, chat, ws, onError, onFind, onSettings, onHistory, model
   const listRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const stick = useRef(true)
-  const { messages, running, info, text, images } = chat
+  const { messages, running, info, text, images, files } = chat
   const setText = (t: string) => session.patchChat(chat.key, { text: t })
   const agentId = chat.agent
   const agent = agentName(agentId)
@@ -501,7 +513,7 @@ function Chat({ session, chat, ws, onError, onFind, onSettings, onHistory, model
   const insert = (path: string) => {
     const el = inputRef.current
     if (!mention || !el) return
-    const name = (/\s/.test(path) ? `@"${path}"` : `@${path}`) + ' '
+    const name = mentionOf(path)
     const end = mention.from + 1 + mention.q.length
     setText(text.slice(0, mention.from) + name + text.slice(end))
     setMention(null)
@@ -512,11 +524,13 @@ function Chat({ session, chat, ws, onError, onFind, onSettings, onHistory, model
     })
   }
 
-  const send = (value: string) => {
+  /** Whether it takes messages while it works. */
+  const steers = running && !!agents.find((a) => a.id === agentId)?.steers
+  const send = (value: string, now = false) => {
     const t = value.trim()
-    if (!t && !images.length) return
-    session.ask({ text: t, images: images.length ? images : undefined, path: doc?.path ?? null, kind: 'chat', selection: doc && (selected || sel.block) ? { text: selected, block: sel.block } : undefined }, chat.key)
-    session.patchChat(chat.key, { text: '', images: [] })
+    if (!t && !images.length && !files.length) return
+    session.ask({ text: t, images: images.length ? images : undefined, files: files.length ? files : undefined, path: doc?.path ?? null, kind: 'chat', selection: doc && (selected || sel.block) ? { text: selected, block: sel.block } : undefined }, chat.key, now && steers)
+    session.patchChat(chat.key, { text: '', images: [], files: [] })
     setMention(null)
     setPrompting(null)
     stick.current = true
@@ -626,11 +640,18 @@ function Chat({ session, chat, ws, onError, onFind, onSettings, onHistory, model
       <div className="composer-wrap">
         {chat.queue.map((a, i) => (
           <div className="queued" key={i}>
-            <Clock size={12} />
-            <span title={a.text}>{a.text || (a.images!.length > 1 ? `${a.images!.length} images` : 'Image')}</span>
-            <button className="icon-btn tiny" aria-label="Don't send this" title="Don't send this" onClick={() => session.unqueue(chat.key, a)}>
-              <X size={12} />
-            </button>
+            {a.sending ? <LoaderCircle size={12} className="spin" /> : <Clock size={12} />}
+            <span title={a.text}>{a.text || a.files?.map(sentName).join(', ') || (a.images!.length > 1 ? `${a.images!.length} images` : 'Image')}</span>
+            {!a.sending && steers && (
+              <button className="send-now" title={`Without waiting for ${agent} to finish (${keys('⌘↩')})`} onClick={() => session.steer(chat.key, a)}>
+                Send now
+              </button>
+            )}
+            {!a.sending && (
+              <button className="icon-btn tiny" aria-label="Don't send this" title="Don't send this" onClick={() => session.unqueue(chat.key, a)}>
+                <X size={12} />
+              </button>
+            )}
           </div>
         ))}
         <div className="composer">
@@ -678,13 +699,26 @@ function Chat({ session, chat, ws, onError, onFind, onSettings, onHistory, model
               ))}
             </div>
           )}
+          {files.length > 0 && (
+            <div className="held-files">
+              {files.map((f) => (
+                <span key={f} className="file-chip">
+                  <Paperclip size={12} />
+                  <span title={sentName(f)}>{sentName(f)}</span>
+                  <button className="icon-btn tiny" aria-label={`Remove ${sentName(f)}`} title="Remove" onClick={() => session.patchChat(chat.key, { files: files.filter((x) => x !== f) })}>
+                    <X size={12} />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
           <textarea
             ref={inputRef}
             onPaste={(e) => {
               const pasted = pastedImages(e.clipboardData)
               if (!pasted.length) return
               e.preventDefault()
-              void session.addImages(chat.key, pasted)
+              void session.addFiles(chat.key, pasted)
             }}
             rows={1}
             value={text}
@@ -717,7 +751,7 @@ function Chat({ session, chat, ws, onError, onFind, onSettings, onHistory, model
               }
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault()
-                send(text)
+                send(text, mod(e))
               }
             }}
           />
@@ -807,8 +841,8 @@ function Chat({ session, chat, ws, onError, onFind, onSettings, onHistory, model
                 <Square size={12} fill="currentColor" />
               </button>
             )}
-            {(!running || text.trim() || images.length > 0) && (
-              <button className="send" disabled={!text.trim() && !images.length} onClick={() => send(text)} aria-label="Send" title={running ? 'Send when it is done' : 'Send'}>
+            {(!running || text.trim() || images.length > 0 || files.length > 0) && (
+              <button className="send" disabled={!text.trim() && !images.length && !files.length} onClick={() => send(text)} aria-label="Send" title={running ? 'Send when it is done' : 'Send'}>
                 <ArrowUp size={16} />
               </button>
             )}

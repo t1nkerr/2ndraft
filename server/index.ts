@@ -10,7 +10,7 @@ import { execFile } from 'node:child_process'
 import { WebSocketServer, WebSocket } from 'ws'
 import chokidar, { type FSWatcher } from 'chokidar'
 import type { ClientMsg, ServerMsg, Settings, Sidecar, TreeNode } from '../shared/types'
-import { ChatManager, chatImage, folderSetup, keepChatImage } from './agent'
+import { ChatManager, chatImage, folderSetup, keepChatFile, keepChatImage } from './agent'
 import { DocToolServer } from './doctools'
 import { isAgent } from '../shared/agents'
 import { sessionDir as piSessions } from './harness/pi'
@@ -545,6 +545,11 @@ async function handle(c: Client, msg: ClientMsg) {
     case 'chat.send':
       void chats.send(msg.chat, msg.path ? resolveInWorkspace(msg.path) : null, msg.others.map(resolveInWorkspace), msg)
       break
+    case 'chat.steer': {
+      const taken = await chats.steer(msg.chat, msg.path ? resolveInWorkspace(msg.path) : null, msg.others.map(resolveInWorkspace), msg).catch(() => false)
+      if (!taken) hub.send(c, { t: 'chat.unsteered', id: msg.id })
+      break
+    }
     case 'chat.stop':
       chats.stop(msg.chat)
       break
@@ -891,6 +896,24 @@ app.post(
     res.json({ name: await keepChatImage(DATA_DIR, String(req.headers['content-type']), req.body as Buffer) })
   }),
 )
+// Any other file put in one. The browser does not say where it is, so an agent gets a copy; but a document
+// of the open folder is recognized, and named instead: a change to a copy of it would be lost.
+app.post(
+  '/api/chat-file',
+  express.raw({ type: () => true, limit: '100mb' }),
+  wrap(async (req, res) => {
+    const name = String(req.query.name || 'file')
+    const data = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0)
+    if (MD_RE.test(name) && data.length)
+      for (const rel of (await allDocs()).paths) {
+        if (path.posix.basename(rel) !== name) continue
+        const same = await fsp.readFile(resolveInWorkspace(rel)).then((there) => there.equals(data), () => false)
+        if (same) return void res.json({ doc: rel })
+      }
+    res.json({ name: await keepChatFile(DATA_DIR, name, data) })
+  }),
+)
+
 app.get('/chat-image/:name', (req, res) => {
   const image = chatImage(DATA_DIR, String(req.params.name))
   if (image) res.sendFile(image.path, { dotfiles: 'allow' })

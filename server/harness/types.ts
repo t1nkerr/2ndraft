@@ -11,6 +11,9 @@ export interface HarnessSession {
   live?: boolean
 }
 
+/** Gives the agent another message while it works. False when it came too late, or cannot be taken. */
+export type Steer = (prompt: string, images: Turn['images']) => Promise<boolean>
+
 /** Everything a harness needs to run one turn. */
 export interface Turn {
   cwd: string
@@ -36,6 +39,8 @@ export interface Turn {
   mcpUrl: string
   tools: DocTool[]
   signal: AbortSignal
+  /** Called once the agent can take more messages, and with null when it no longer can. */
+  steerable(steer: Steer | null): void
 }
 
 /** What a harness reports back while a turn runs. */
@@ -59,6 +64,8 @@ export interface Harness {
   edits: 'tools' | 'files'
   /** Whether `instructions` travel outside the prompt. */
   ownsInstructions: boolean
+  /** Whether it takes messages while it works. */
+  steers?: boolean
   list(cwd: string): Promise<HarnessSession[]>
   /** The conversation so far, for a session that was used outside the app. Null when it cannot be read. */
   history(sid: string, cwd: string): Promise<ChatMessage[] | null>

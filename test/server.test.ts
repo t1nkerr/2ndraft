@@ -170,6 +170,72 @@ test('an agent is told what is open by its full path, and which comment to answe
   w.close()
 })
 
+/** What a chat says, a line for each message. */
+const said = (m: { chat: { messages: any[] } }) => m.chat.messages.map((x) => `${x.role}: ${x.text ?? x.parts.map((p: any) => p.text).join(' | ')}`)
+const steer = (chat: string, id: string, text: string) => ({ t: 'chat.steer' as const, chat, id, path: null, others: [], text })
+
+test('an agent takes a message while it works', async () => {
+  const other = await startApp({ 'a.md': 'a' }, 'agy')
+  try {
+    for (const [agent, own] of [['codex', app], ['agy', other]] as const) {
+      const w = await connect(own)
+      w.send({ t: 'chat.open', tab: 't1', fresh: true, agent })
+      const { session } = await w.next('chat.state')
+      w.send(chatSend(session.id, 'LISTEN'))
+      const { to } = await w.next('chat.moved', (m) => m.from === session.id)
+      await w.next('chat.msg', (m) => !!m.msg.parts?.length)
+      w.send(steer(to, 'm1', 'go left'))
+      const done = await w.next('chat.state', (m) => !m.chat.running && m.chat.messages.length > 2)
+      // What it said before stays above the message, and what it says after goes below.
+      assert.deepEqual(said(done), ['user: LISTEN', 'assistant: Listening.', 'user: go left', 'assistant: Steered: go left'], agent)
+      assert.equal(done.chat.messages[2].id, 'm1')
+      // Too late: it is given back, and nothing is shown.
+      w.send(steer(to, 'm2', 'too late'))
+      await w.next('chat.unsteered', (m) => m.id === 'm2')
+      w.close()
+    }
+  } finally {
+    await other.stop()
+  }
+})
+
+test('a Codex that only takes one message still answers it', async () => {
+  const own = await startApp({ 'a.md': 'a', '.old-codex': '' })
+  try {
+    const w = await connect(own)
+    w.send({ t: 'chat.open', tab: 't1', fresh: true, agent: 'codex' })
+    const { session } = await w.next('chat.state')
+    w.send(chatSend(session.id, 'LISTEN'))
+    const { to } = await w.next('chat.moved', (m) => m.from === session.id)
+    w.send(steer(to, 'm1', 'go left'))
+    await w.next('chat.unsteered', (m) => m.id === 'm1')
+    assert.deepEqual(said(await w.next('chat.state', (m) => !m.chat.running && m.chat.messages.length > 1)), ['user: LISTEN', 'assistant: Listening. | Steered: nobody'])
+    w.close()
+  } finally {
+    await own.stop()
+  }
+})
+
+test('an agent is told where the files sent to it are', async () => {
+  const put = async (name: string, body: string) => (await fetch(`${app.url}/api/chat-file?name=${encodeURIComponent(name)}`, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body })).json()
+  const kept: string[] = []
+  for (const [name, body] of [['Q3 数据.csv', 'a,b\n1,2\n'], ['../../up.txt', 'x'], ['empty.json', '']]) kept.push((await put(name, body)).name)
+  // One of the folder's own documents is not copied, but only when it is the same.
+  assert.deepEqual(await put('Note.md', fs.readFileSync(file('sub/deep/Note.md'), 'utf8')), { doc: 'sub/deep/Note.md' })
+  kept.push((await put('Note.md', 'another')).name)
+  const w = await connect(app)
+  w.send({ t: 'chat.open', tab: 't1', fresh: true, agent: 'codex' })
+  const { session } = await w.next('chat.state')
+  w.send({ ...chatSend(session.id, 'SHOW'), files: [...kept, '../settings.json', 'x/..'] })
+  const done = await w.next('chat.state', (m) => !m.chat.running && m.chat.messages.length > 1)
+  const { prompt } = JSON.parse((done.chat.messages[1].parts![0] as any).text)
+  const paths: string[] = /<attached_files>\n([^]*)\n<\/attached_files>/.exec(prompt)![1].split('\n')
+  assert.deepEqual(paths.map((p) => path.basename(p)), ['Q3 数据.csv', '.._.._up.txt'.replace(/^\.+/, ''), 'empty.json', 'Note.md'])
+  assert.deepEqual(paths.map((p) => fs.readFileSync(p, 'utf8')), ['a,b\n1,2\n', 'x', '', 'another'])
+  for (const p of paths) assert.ok(p.startsWith(path.join(app.data, 'files')), p)
+  w.close()
+})
+
 test('stopping an agent stops what it started', async () => {
   const w = await connect(app)
   w.send({ t: 'chat.open', tab: 't1', fresh: true, agent: 'codex' })

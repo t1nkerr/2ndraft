@@ -1,12 +1,11 @@
-import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
-import readline from 'node:readline'
 import type { AgentId, ChatMessage, ChatPart } from '../../shared/types'
 import { agentName } from '../../shared/agents'
 import type { Harness, HarnessSession, Out, Turn } from './types'
-import { findBin, sameFolder, start, stop } from '../platform'
-import { cleanTitle, clip, isDocTool, lastLine, toolLabel, uid, userText } from './util'
+import { findBin, sameFolder } from '../platform'
+import { Connection } from './rpc'
+import { cleanTitle, clip, isDocTool, toolLabel, uid, userText } from './util'
 
 /**
  * Harnesses that speak the Agent Client Protocol: JSON-RPC over the process's
@@ -14,69 +13,11 @@ import { cleanTitle, clip, isDocTool, lastLine, toolLabel, uid, userText } from 
  * the command that starts them.
  */
 
-class Connection {
-  private child: ChildProcessWithoutNullStreams
-  private nextId = 1
-  private waiting = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void }>()
-  private stderr = ''
-  private closed = false
+class Agent extends Connection {
   caps: any = {}
   onUpdate: (update: any) => void = () => {}
-  onRequest: (method: string, params: any) => Promise<any> = async () => {
-    throw new Error('Not supported')
-  }
-
-  constructor(bin: string, args: string[], cwd: string) {
-    this.child = start(bin, args, cwd)
-    this.child.stdin.on('error', () => {})
-    this.child.stderr.on('data', (d) => (this.stderr = (this.stderr + d).slice(-4000)))
-    const fail = (why: string) => {
-      this.closed = true
-      for (const w of this.waiting.values()) w.reject(new Error(why))
-      this.waiting.clear()
-    }
-    this.child.on('error', (e) => fail(e.message))
-    this.child.on('close', () => fail(lastLine(this.stderr) || 'The agent exited.'))
-    readline.createInterface({ input: this.child.stdout }).on('line', (line) => {
-      let msg: any
-      try {
-        msg = JSON.parse(line)
-      } catch {
-        return
-      }
-      if (msg.method && msg.id !== undefined) {
-        // The agent is asking us something.
-        this.onRequest(msg.method, msg.params).then(
-          (result) => this.write({ jsonrpc: '2.0', id: msg.id, result }),
-          (e) => this.write({ jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: String(e?.message || e) } }),
-        )
-      } else if (msg.method) {
-        if (msg.method === 'session/update') this.onUpdate(msg.params?.update ?? {})
-      } else if (msg.id !== undefined) {
-        const w = this.waiting.get(msg.id)
-        if (!w) return
-        this.waiting.delete(msg.id)
-        if (msg.error) w.reject(Object.assign(new Error(msg.error.message || 'The agent reported an error.'), { code: msg.error.code, data: msg.error.data }))
-        else w.resolve(msg.result)
-      }
-    })
-  }
-
-  private write(msg: unknown) {
-    if (!this.closed) this.child.stdin.write(JSON.stringify(msg) + '\n')
-  }
-
-  request<T = any>(method: string, params: unknown): Promise<T> {
-    if (this.closed) return Promise.reject(new Error(lastLine(this.stderr) || 'The agent exited.'))
-    const id = this.nextId++
-    return new Promise<T>((resolve, reject) => {
-      this.waiting.set(id, { resolve, reject })
-      this.write({ jsonrpc: '2.0', id, method, params })
-    })
-  }
-
-  notify(method: string, params: unknown) {
-    this.write({ jsonrpc: '2.0', method, params })
+  onNote = (method: string, params: any) => {
+    if (method === 'session/update') this.onUpdate(params.update ?? {})
   }
 
   async init() {
@@ -88,12 +29,6 @@ class Connection {
     this.caps = res?.agentCapabilities ?? {}
     return this
   }
-
-  close() {
-    if (this.closed) return
-    this.child.stdin.end()
-    stop(this.child, 2000, false)
-  }
 }
 
 /** A session's setting of one kind, as the agent describes it. */
@@ -101,10 +36,10 @@ const option = (session: any, category: string) => (session?.configOptions ?? []
 
 const contentText = (c: any): string => (c?.type === 'text' ? String(c.text || '') : '')
 
-export function acpHarness(id: AgentId, command: string, args: string[], override?: string): Harness {
+export function acpHarness(id: AgentId, command: string, args: string[], override?: string, steers = false): Harness {
   const name = agentName(id)
   const bin = findBin(command, override)
-  const connect = (cwd: string) => new Connection(bin!, args, cwd).init()
+  const connect = (cwd: string) => new Agent(bin!, args, cwd).init()
   const within = <T>(p: Promise<T>, ms: number, what: string) =>
     Promise.race([p, new Promise<T>((_, reject) => setTimeout(() => reject(new Error(`${name} took too long to ${what}.`)), ms).unref())])
 
@@ -112,7 +47,7 @@ export function acpHarness(id: AgentId, command: string, args: string[], overrid
    * The process that last listed the sessions, kept for a minute: starting one is nearly all of the wait, and what
    * usually comes next is opening one of them. It opens each session once, so that nothing it remembers is shown as new.
    */
-  let ready: { cwd: string; conn: Promise<Connection>; opened: Set<string>; queue: Promise<unknown>; timer: NodeJS.Timeout } | null = null
+  let ready: { cwd: string; conn: Promise<Agent>; opened: Set<string>; queue: Promise<unknown>; timer: NodeJS.Timeout } | null = null
   const release = (which = ready) => {
     if (!which) return
     if (ready === which) ready = null
@@ -127,7 +62,7 @@ export function acpHarness(id: AgentId, command: string, args: string[], overrid
     return (ready = mine)
   }
   /** One thing at a time: what a session replays does not always say whose it is. */
-  const use = <T>(r: NonNullable<typeof ready>, work: (conn: Connection) => Promise<T>): Promise<T> => {
+  const use = <T>(r: NonNullable<typeof ready>, work: (conn: Agent) => Promise<T>): Promise<T> => {
     const done = r.queue.then(() => r.conn).then(work)
     r.queue = done.catch(() => {})
     return done
@@ -138,6 +73,7 @@ export function acpHarness(id: AgentId, command: string, args: string[], overrid
     bin,
     edits: 'tools',
     ownsInstructions: false,
+    steers,
 
     /** A new session says what it can be set to. Opened outside the user's folders, and left unused. */
     async models() {
@@ -262,10 +198,13 @@ export function acpHarness(id: AgentId, command: string, args: string[], overrid
         turn.signal.addEventListener('abort', cancel, { once: true })
         if (turn.signal.aborted) cancel()
 
+        // What it says after another message is an answer of its own.
+        let fresh = false
         conn.onUpdate = (u) => {
           switch (u.sessionUpdate) {
             case 'agent_message_chunk':
-              out.text(contentText(u.content))
+              out.text(contentText(u.content), fresh)
+              fresh = false
               break
             case 'tool_call':
             case 'tool_call_update': {
@@ -287,8 +226,27 @@ export function acpHarness(id: AgentId, command: string, args: string[], overrid
         }
 
         if (turn.images.length && !conn.caps.promptCapabilities?.image) throw new Error('it does not take images')
-        const images = turn.images.map((i) => ({ type: 'image', mimeType: i.type, data: fs.readFileSync(i.path, 'base64') }))
-        const res: any = await conn.request('session/prompt', { sessionId: sid, prompt: [...images, { type: 'text', text: turn.prompt }] })
+        const say = (text: string, images: Turn['images']) => {
+          const asked = conn.request('session/prompt', {
+            sessionId: sid,
+            prompt: [...images.map((i) => ({ type: 'image', mimeType: i.type, data: fs.readFileSync(i.path, 'base64') })), { type: 'text', text }],
+          })
+          // Looked at below, when its turn comes.
+          asked.catch(() => {})
+          return asked
+        }
+        // Another prompt takes over from the one at work: that one ends at once, and the work goes on under the new one.
+        let latest = say(turn.prompt, turn.images)
+        if (steers)
+          turn.steerable(async (text, images) => {
+            if (images.length && !conn.caps.promptCapabilities?.image) return false
+            fresh = true
+            latest = say(text, images)
+            return true
+          })
+        let res: any
+        for (let mine; mine !== latest; ) res = await (mine = latest)
+        turn.steerable(null)
         if (res?.stopReason === 'refusal') out.fail(`${name} declined to answer.`)
         else if (res?.stopReason === 'max_tokens' || res?.stopReason === 'max_turn_requests') out.fail(`${name} stopped before it was finished (${String(res.stopReason).replace(/_/g, ' ')}).`)
       } finally {

@@ -95,6 +95,8 @@ export interface ChatMessage {
   text?: string
   /** user: images sent with it, by the names they are kept under. */
   images?: string[]
+  /** user: other files sent with it, by the names they are kept under. */
+  files?: string[]
   selection?: string
   /** user: the document that was in view when it was sent. */
   doc?: string
@@ -202,6 +204,7 @@ export type ClientMsg =
       others: string[]
       text: string
       images?: string[]
+      files?: string[]
       /** The comment this was written in, by its id. */
       thread?: string
       kind?: 'chat' | 'inline' | 'comment'
@@ -210,6 +213,8 @@ export type ClientMsg =
       effort?: string
       events: ReviewEvent[]
     }
+  /** A message for an agent that is at work. It shows up among the messages under the id given here, or `chat.unsteered` comes back. */
+  | { t: 'chat.steer'; chat: string; id: string; path: string | null; others: string[]; text: string; images?: string[]; files?: string[]; thread?: string; kind?: 'chat' | 'inline' | 'comment'; selection?: SelectionContext }
   | { t: 'chat.stop'; chat: string }
   | { t: 'chat.close'; chat: string }
   | { t: 'chat.rename'; chat: string; title: string }
@@ -239,8 +244,13 @@ export type ServerMsg =
   | { t: 'chat.msg'; session: string; msg: ChatMessage }
   /** A session is now known by another id. */
   | { t: 'chat.moved'; from: string; to: string }
+  /** The agent could not take this message while it worked. */
+  | { t: 'chat.unsteered'; id: string }
   /** The session asked for is not there any more. */
   | { t: 'chat.gone'; tab: string; message: string }
   | { t: 'chat.state'; tab?: string; session: SessionMeta; chat: ChatState }
   | { t: 'rpc'; id: string; path: string; method: string; params: any }
   | { t: 'error'; message: string }
+
+/** The name of a file sent in the chat, without the folder of its own that it is kept in. */
+export const sentName = (kept: string) => kept.slice(kept.indexOf('/') + 1)

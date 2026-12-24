@@ -1,4 +1,4 @@
-import { keepImage } from './images'
+import { keepFile, keepImage } from './images'
 import { promptText } from './settings'
 import { isAgent, type AgentId } from '../shared/agents'
 import { useSyncExternalStore } from 'react'
@@ -511,10 +511,18 @@ export class Doc extends Store {
 
 // ---------- a chat in a tab ----------
 
+/** A document as it is named in a message. */
+export const mention = (path: string) => (/\s/.test(path) ? `@"${path}"` : `@${path}`) + ' '
+
 /** Something to ask an agent, with what was in view when it was asked. */
 export interface Ask {
+  /** Set once it is being given to an agent at work: the id its message will have. */
+  sending?: string
+  /** The connection broke while it was on its way. */
+  lost?: boolean
   text: string
   images?: string[]
+  files?: string[]
   path: string | null
   kind?: ChatMessage['kind']
   selection?: SelectionContext
@@ -540,6 +548,8 @@ export interface ChatTab {
   text: string
   /** Images to go with it. */
   images: string[]
+  /** Other files to go with it, by the names they are kept under. */
+  files: string[]
   /** Sent while the agent was busy: goes out when it is done. */
   queue: Ask[]
 }
@@ -633,6 +643,8 @@ export class Session extends Store {
     ws.onopen = () => {
       this.online = true
       if (this.wasOpen || this.docs.length || this.chats.length) {
+        // Whether one that was on its way got there shows once the chat is back.
+        for (const c of this.chats) c.queue = c.queue.map((a) => ({ ...a, lost: !!a.sending }))
         for (const d of this.docs) d.request()
         for (const c of this.chats) this.requestChat(c)
       }
@@ -777,7 +789,7 @@ export class Session extends Store {
   // ---------- chats ----------
 
   private blank(agent: AgentId, id: string | null, title: string): ChatTab {
-    return { key: `c${++keys}`, id, info: null, title, agent, messages: [], running: false, unseen: false, text: '', images: [], queue: [] }
+    return { key: `c${++keys}`, id, info: null, title, agent, messages: [], running: false, unseen: false, text: '', images: [], files: [], queue: [] }
   }
 
   patchChat(key: string, patch: Partial<ChatTab>) {
@@ -840,7 +852,7 @@ export class Session extends Store {
     if (have) return this.showChat(have.key)
     const c = this.blank(s.agent, s.id, s.title)
     const here = this.chat
-    if (here && untouched(here) && !here.info?.named && !here.text && !here.images.length) {
+    if (here && untouched(here) && !here.info?.named && !here.text && !here.images.length && !here.files.length) {
       if (here.id) this.send({ t: 'chat.close', chat: here.id })
       this.chats = this.chats.map((x) => (x === here ? c : x))
     } else this.chats = [...this.chats, c]
@@ -880,12 +892,33 @@ export class Session extends Store {
     return other.key
   }
 
-  /** Ask now, or when the agent is done with what it is doing. */
-  ask(a: Ask, key = this.chatKey) {
+  /** Ask now, or when the agent is done with what it is doing; with `now`, give it to the agent even then. */
+  ask(a: Ask, key = this.chatKey, now = false) {
     const c = this.chats.find((x) => x.key === key)
     if (!c) return
-    if (c.running || !c.info || !c.id || !this.online) this.patchChat(c.key, { queue: [...c.queue, a] })
-    else this.post(c, a)
+    if (c.running || !c.info || !c.id || !this.online) {
+      this.patchChat(c.key, { queue: [...c.queue, a] })
+      if (now) this.steer(c.key, a)
+    } else this.post(c, a)
+  }
+
+  /** Give a waiting message to the agent now, while it works. */
+  steer(key: string, a: Ask) {
+    const c = this.chats.find((x) => x.key === key)
+    if (!c?.id || !c.running || !this.online || a.sending || !c.queue.includes(a)) return
+    const id = crypto.randomUUID()
+    this.saveAll()
+    this.patchChat(key, { queue: c.queue.map((x) => (x === a ? { ...a, sending: id } : x)) })
+    this.send({ t: 'chat.steer', chat: c.id, id, path: a.path, others: this.docs.map((d) => d.path).filter((p) => p !== a.path), text: a.text, images: a.images, files: a.files, thread: a.thread, kind: a.kind ?? 'chat', selection: a.selection })
+  }
+
+  /** Send what has waited longest, if the agent is done. */
+  private sendNext(key: string) {
+    const c = this.chats.find((x) => x.key === key)
+    if (!c || c.running || !c.queue.length || c.queue[0].sending) return
+    const [next, ...rest] = c.queue
+    this.patchChat(key, { queue: rest })
+    this.post(c, next)
   }
 
   /** Send a quick prompt about the whole document in view, as if it had been typed. What is selected does not come along. */
@@ -902,6 +935,7 @@ export class Session extends Store {
       others: this.docs.map((d) => d.path).filter((p) => p !== a.path),
       text: a.text,
       images: a.images,
+      files: a.files,
       thread: a.thread,
       kind: a.kind ?? 'chat',
       selection: a.selection,
@@ -920,16 +954,21 @@ export class Session extends Store {
     this.send({ t: 'chat.stop', chat: c.id })
     const waiting = c.queue.filter((a) => a.kind !== 'comment')
     if (c.queue.length)
-      this.patchChat(key, { queue: [], text: [...waiting.map((a) => a.text), c.text].filter(Boolean).join('\n\n'), images: [...waiting.flatMap((a) => a.images ?? []), ...c.images] })
+      this.patchChat(key, { queue: [], text: [...waiting.map((a) => a.text), c.text].filter(Boolean).join('\n\n'), images: [...waiting.flatMap((a) => a.images ?? []), ...c.images], files: [...waiting.flatMap((a) => a.files ?? []), ...c.files] })
   }
 
-  /** Put images in the message being written. */
-  async addImages(key: string, files: File[]) {
+  /** Put images and other files in the message being written. */
+  async addFiles(key: string, files: File[]) {
     for (const f of files) {
       try {
-        const name = await keepImage(f)
+        // An image the browser cannot show goes as a file: the agent may know what to do with it.
+        const image = f.type.startsWith('image/') ? await keepImage(f).catch(() => null) : null
+        const { name, doc } = image ? {} : await keepFile(f)
         const c = this.chats.find((x) => x.key === key)
-        if (c) this.patchChat(key, { images: [...c.images, name] })
+        if (!c) continue
+        if (image) this.patchChat(key, { images: [...c.images, image] })
+        else if (name) this.patchChat(key, { files: [...c.files, name] })
+        else if (doc) this.patchChat(key, { text: `${c.text}${c.text && !/\s$/.test(c.text) ? ' ' : ''}${mention(doc)}` })
       } catch (e: any) {
         this.onError(e.message)
       }
@@ -963,14 +1002,10 @@ export class Session extends Store {
       messages: msg.chat.messages,
       running: msg.chat.running,
       unseen: c.unseen || (done && c.key !== this.chatKey),
+      queue: c.queue.filter((a) => !a.sending || !msg.chat.messages.some((m) => m.id === a.sending)).map((a) => (a.lost ? { ...a, sending: undefined, lost: undefined } : a)),
     })
     if (done) this.onFolderChange()
-    const now = this.chats.find((x) => x.key === c.key)!
-    if (!now.running && now.queue.length) {
-      const [next, ...rest] = now.queue
-      this.patchChat(c.key, { queue: rest })
-      this.post(now, next)
-    }
+    this.sendNext(c.key)
   }
 
   // ---------- server messages ----------
@@ -1009,6 +1044,13 @@ export class Session extends Store {
       case 'chat.moved': {
         const c = this.chats.find((x) => x.id === msg.from)
         if (c) this.patchChat(c.key, { id: msg.to })
+        break
+      }
+      case 'chat.unsteered': {
+        const c = this.chats.find((x) => x.queue.some((a) => a.sending === msg.id))
+        if (!c) break
+        this.patchChat(c.key, { queue: c.queue.map((a) => (a.sending === msg.id ? { ...a, sending: undefined } : a)) })
+        this.sendNext(c.key)
         break
       }
       case 'chat.gone': {
