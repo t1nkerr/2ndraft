@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { after, before, test } from 'node:test'
-import { chromium, type Browser, type Dialog, type Page } from 'playwright-core'
+import { chromium, type Browser, type Page } from 'playwright-core'
 import { startApp, type App } from './app'
 
 // The built app in the Chrome that is installed here. Needs `npm run build` first.
@@ -175,24 +175,29 @@ test('quick prompts are made, changed and moved in the settings', async () => {
   assert.match(await row('Shorten').getByLabel('Instructions').inputValue(), /tighter/)
   await row('Shorten').getByLabel('Instructions').fill('Half as long.')
   // Deleting asks first, unless there is nothing in it to lose.
-  const questions: string[] = []
-  const remove = async (name: string, yes: boolean) => {
-    const answer = (d: Dialog) => {
-      questions.push(d.message())
-      return yes ? d.accept() : d.dismiss()
-    }
-    page.on('dialog', answer)
-    await selected.getByRole('button', { name: `Delete ${name}`, exact: true }).click()
-    page.off('dialog', answer)
-  }
-  await remove('House style', false)
+  const remove = (name: string) => selected.getByRole('button', { name: `Delete ${name}`, exact: true }).click()
+  const question = page.getByRole('alertdialog', { name: 'Delete “House style”?' })
+  await remove('House style')
+  await question.waitFor()
+  // Esc is for the question only, not for the settings behind it. Nor do shortcuts reach them.
+  await page.keyboard.press(`${MOD}+Comma`)
+  await page.keyboard.press('Escape')
+  await question.waitFor({ state: 'detached' })
+  assert.equal(await row('House style').count(), 1)
+  await remove('House style')
+  await question.getByRole('button', { name: 'Cancel' }).click()
+  assert.equal(await row('House style').count(), 1)
+  // Enter presses the button the cursor is on.
+  await remove('House style')
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Enter')
   assert.equal(await row('House style').count(), 1)
   await selected.getByRole('button', { name: 'Add prompt' }).click()
-  await remove('New prompt', false)
+  await remove('New prompt')
   await row('New prompt').waitFor({ state: 'detached' })
-  await remove('House style', true)
+  await remove('House style')
+  await question.getByRole('button', { name: 'Delete' }).click()
   await row('House style').waitFor({ state: 'detached' })
-  assert.deepEqual(questions, ['Delete “House style”?', 'Delete “House style”?'])
   await close()
   assert.equal(await pane.getByRole('button', { name: 'House style' }).count(), 0)
   await pane.getByRole('button', { name: 'Shorten' }).click()
@@ -799,6 +804,30 @@ test('a chat is renamed from its right-click menu', async () => {
   await tab.getByText('Dog edits').waitFor()
   await page.reload()
   await tab.getByText('Dog edits').waitFor()
+})
+
+test('asks before a document goes to the Trash or an agent is stopped', async () => {
+  const other = page.locator('.sidebar .tree-row', { hasText: 'Other' })
+  await other.hover()
+  await other.getByRole('button', { name: /^Move Other(\.md)? to Trash$/ }).click()
+  await page.getByRole('alertdialog', { name: /^Move “.*Other\.md” to the Trash\?$/ }).getByRole('button', { name: 'Cancel' }).click()
+  await page.getByRole('alertdialog').waitFor({ state: 'detached' })
+  assert.equal(await other.count(), 1)
+  const tabs = page.getByRole('tablist', { name: 'Open chats' }).locator('.tab')
+  await page.getByRole('button', { name: 'New chat', exact: true }).click()
+  const count = await tabs.count()
+  await ask(`WAIT ${path.join(app.folder, 'pids.json')}`)
+  const last = tabs.last()
+  await last.getByTitle('Working').waitFor()
+  const question = page.getByRole('alertdialog', { name: 'Codex is still working.' })
+  const close = () => last.getByRole('button', { name: /^Close / }).click()
+  await close()
+  await question.getByRole('button', { name: 'Cancel' }).click()
+  assert.equal(await tabs.count(), count)
+  await last.getByTitle('Working').waitFor()
+  await close()
+  await question.getByRole('button', { name: 'Stop and close' }).click()
+  await page.waitForFunction((n) => document.querySelectorAll('[aria-label="Open chats"] .tab').length === n, count - 1)
 })
 
 test('says what to do when there is no agent', async () => {

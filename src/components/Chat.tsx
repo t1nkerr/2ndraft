@@ -33,6 +33,7 @@ import { type QuickAsk, effortFor, modelFor, type AgentModels, type ChatMessage,
 import { chatTitle, useSession, type ChatTab, type Doc, type Session } from '../session'
 import { imagesIn, imageUrl, pastedImages } from '../images'
 import { resolveInFolder, selectionContext } from './EditorPane'
+import { confirm } from './Confirm'
 import { Picker } from './Picker'
 import { DocList, useDocSearch } from './QuickOpen'
 import { api, stem, type WorkspaceState } from './Sidebar'
@@ -300,9 +301,9 @@ function Mark({ c }: { c: ChatTab }) {
 }
 
 /** Close chats, asking first when an agent is at work in one. */
-export function closeChats(session: Session, keys: string[]) {
+export async function closeChats(session: Session, keys: string[]) {
   const busy = session.chats.filter((c) => keys.includes(c.key) && c.running)
-  if (busy.length && !confirm(`${busy.length === 1 ? `${agentName(busy[0].agent)} is` : `${busy.length} agents are`} still working. Stop and close?`)) return
+  if (busy.length && !(await confirm(`${busy.length === 1 ? `${agentName(busy[0].agent)} is` : `${busy.length} agents are`} still working.`, 'Stop and close'))) return
   session.closeChats(keys)
 }
 

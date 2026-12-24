@@ -2159,6 +2159,34 @@ kbd {
     opacity: 0;
   }
 }
+.confirm {
+  width: min(340px, calc(100vw - 40px));
+  padding: 18px;
+  border-radius: 12px;
+  background: var(--page);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-pop);
+}
+.confirm p {
+  margin: 0 0 18px;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.confirm div {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.confirm .btn.danger {
+  background: var(--danger);
+  border-color: transparent;
+  color: var(--page);
+}
+.confirm .btn.danger:hover {
+  filter: brightness(1.08);
+}
 .fp {
   display: flex;
   flex-direction: column;

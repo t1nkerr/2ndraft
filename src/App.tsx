@@ -11,6 +11,7 @@ import * as docApi from './editor/doc'
 import { EditorPane } from './components/EditorPane'
 import { Pen } from './components/Logo'
 import { ChatPanel, closeChats } from './components/Chat'
+import { Confirm } from './components/Confirm'
 import { DocTabs } from './components/DocTabs'
 import { Menu } from './components/Menu'
 import { QuickOpen } from './components/QuickOpen'
@@ -243,8 +244,7 @@ export default function App() {
     const { doc, chat, chats } = session
     if (doc && !(inChat.current && document.querySelector('.chat'))) session.closeDocs([doc.path])
     else if (chat && !(chats.length === 1 && untouched(chat))) {
-      closeChats(session, [chat.key])
-      focusChat()
+      void closeChats(session, [chat.key]).then(focusChat)
     }
   }, [focusChat])
 
@@ -536,6 +536,7 @@ export default function App() {
       {setting && <SettingsWindow at={setting} onClose={closeSettings} onFolders={refresh} look={{ theme, setTheme, font, setFont, size, setSize }} />}
       {finding && <QuickOpen session={session} onClose={() => setFinding(false)} onOpen={openDoc} />}
       {picking && <FolderPicker onClose={() => setPicking(false)} onPick={switchFolder} />}
+      <Confirm />
       {!online && ws && (
         <div className="offline" role="status">
           <CloudOff size={14} /> 2ndraft’s server is not running. What you type is kept here and saved when it is back.

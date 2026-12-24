@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Folder, GripVertical, Keyboard, Minus, Moon, Plus, RotateCcw, Sun, Trash2, Type, X, Zap } from 'lucide-react'
 import type { QuickAsk } from '../../shared/types'
+import { confirm } from './Confirm'
 import { Picker } from './Picker'
 import { api } from './Sidebar'
 import { FONTS, SIZES, fitSize, fontOf } from '../fonts'
@@ -284,9 +285,9 @@ function Rows({ list, title, where, first }: { list: PromptList; title: string; 
     next.splice(to, 0, asks[from])
     change(next)
   }
-  const remove = (a: QuickAsk) => {
+  const remove = async (a: QuickAsk) => {
     const empty = !a.name.trim() && !a.more?.trim()
-    if (empty || confirm(`Delete “${a.name.trim() || 'Untitled'}”?`)) change(asks.filter((x) => x !== a))
+    if (empty || (await confirm(`Delete “${a.name.trim() || 'Untitled'}”?`, 'Delete'))) change(asks.filter((x) => x !== a))
   }
 
   return (

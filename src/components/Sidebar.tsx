@@ -4,6 +4,7 @@ import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, ChevronRight, ChevronsUpDown, FilePlus, FileText, Folder, FolderOpen, FolderPlus, Plus, Search, Trash2, Pencil, X, Settings } from 'lucide-react'
 import type { TreeNode } from '../../shared/types'
 import { api } from '../api'
+import { confirm } from './Confirm'
 
 export { api }
 
@@ -397,9 +398,8 @@ export const Sidebar = memo(function Sidebar({ ws, current, review, onOpen, onRe
                 onOpen,
                 onCreate: create,
                 onRename: (from, to) => guard(onRename(from, to)),
-                onDelete: (p) => {
-                  if (!confirm(`Move “${p}” to the Trash?`)) return
-                  guard(onDelete(p))
+                onDelete: async (p) => {
+                  if (await confirm(`Move “${p}” to the Trash?`, 'Move to Trash')) guard(onDelete(p))
                 },
               }}
             />
