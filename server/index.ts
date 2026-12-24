@@ -22,31 +22,6 @@ const DATA_DIR = process.env.SECOND_DRAFT_DATA ? path.resolve(process.env.SECOND
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json')
 const PORT = Number(process.env.PORT || 4747)
 
-const key = (k: string) => (MAC ? '⌘' : 'Ctrl+') + k
-const WELCOME = `# Welcome to 2ndraft
-
-This is a plain Markdown file on your disk, shown as a rich document. Everything you write here is saved back to the file as you type.
-
-## Working with Claude
-
-The chat on the right is a coding agent of yours (Claude Code, Codex and others), running with your own login and skills. It knows which document you are looking at. Ask it to draft, tighten, restructure or critique, and its edits arrive here as **tracked changes** you can accept or reject one by one.
-
-- Select any text and press **${key('K')}** to ask Claude about just that passage.
-- Open as many documents and chats as you like: each has its own tabs. **${key('P')}** finds a document by name.
-- Switch between *Editing* and *Suggesting* at the top to track your own changes too.
-- Leave a comment on a passage and mention **@claude** to have it reply in the margin.
-
-> Try it: select this quote, press ${key('K')} and ask Claude to make it funnier.
-
-## What is tracked
-
-| Who | Direct edit | Tracked change |
-| --- | --- | --- |
-| You | Editing mode | Suggesting mode |
-| Claude | When you ask for it | Otherwise |
-| Other tools | Any change to the file on disk | — |
-`
-
 // ---------- config + workspace ----------
 
 interface Config {
@@ -55,15 +30,22 @@ interface Config {
   recents?: string[]
 }
 
+/** Stands in, empty, for the folder of the user until one has been opened. */
+const NOWHERE = path.join(DATA_DIR, 'empty')
+
 function loadConfig(): Config {
+  let recents: string[] | undefined
   try {
     const c = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'))
     if (c.workspace && fs.existsSync(c.workspace)) return c
+    // It was moved or deleted. The others can still be picked.
+    recents = c.recents
   } catch {}
-  return { workspace: path.join(ROOT, 'workspace') }
+  return { workspace: NOWHERE, recents }
 }
 
 let config = loadConfig()
+const chosen = () => config.workspace !== NOWHERE
 const cliDir = process.argv[2]
 if (cliDir) {
   const abs = path.resolve(cliDir).replace(/^[a-z]:/, (d) => d.toUpperCase())
@@ -77,14 +59,8 @@ function saveConfig() {
   fs.writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 2))
 }
 
-function ensureWorkspace() {
-  if (!fs.existsSync(config.workspace)) {
-    fs.mkdirSync(config.workspace, { recursive: true })
-    fs.writeFileSync(path.join(config.workspace, 'Welcome.md'), WELCOME)
-  }
-}
-ensureWorkspace()
-saveConfig()
+if (chosen()) saveConfig()
+else fs.mkdirSync(NOWHERE, { recursive: true })
 
 export const sha = (s: string) => crypto.createHash('sha1').update(s).digest('hex')
 
@@ -630,6 +606,7 @@ app.get(
   wrap(async (req, res) => {
     const tree = await listDir('').catch(() => [])
     res.json({
+      first: !chosen(),
       workspace: config.workspace,
       workspaceName: folderName(config.workspace),
       workspaceDisplay: tilde(config.workspace),
@@ -748,7 +725,7 @@ async function drives(): Promise<{ name: string; path: string }[]> {
 app.get(
   '/api/dirs',
   wrap(async (req, res) => {
-    let dir = expandPath(String(req.query.path || path.dirname(config.workspace)))
+    let dir = expandPath(String(req.query.path || (chosen() ? path.dirname(config.workspace) : HOME)))
     let entries: fs.Dirent[]
     try {
       // A path to a file means the folder it is in.
@@ -970,6 +947,6 @@ server.on('error', (e: NodeJS.ErrnoException) => {
 // The web socket server passes the same error on.
 wss.on('error', () => {})
 server.listen(PORT, '127.0.0.1', () => {
-  console.log(`\n  2ndraft is running at  http://localhost:${PORT}\n  Workspace: ${config.workspace}\n`)
-  chats.lookAhead(config.workspace)
+  console.log(`\n  2ndraft is running at  http://localhost:${PORT}\n  ${chosen() ? `Workspace: ${config.workspace}` : 'Open it in your browser to choose a folder.'}\n`)
+  if (chosen()) chats.lookAhead(config.workspace)
 })

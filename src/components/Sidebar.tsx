@@ -9,6 +9,8 @@ import { confirm } from './Confirm'
 export { api }
 
 export interface WorkspaceState {
+  /** No folder has been opened yet. */
+  first: boolean
   workspace: string
   workspaceName: string
   /** The path with the home folder written as ~. */

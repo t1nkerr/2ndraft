@@ -842,4 +842,36 @@ test('says what to do when there is no agent', async () => {
   }
 })
 
+test('starts with a folder to open, and then shows what is in it', async () => {
+  const fresh = await startApp({ 'Draft.md': 'My own words\n', 'Later.md': 'Not yet\n' }, true, undefined, false)
+  const context = await browser.newContext()
+  const [first, other] = [await context.newPage(), await (await browser.newContext()).newPage()]
+  for (const w of [first, other]) w.on('pageerror', (e) => errors.push(String(e)))
+  try {
+    await other.goto(fresh.url)
+    await other.getByText('Open a folder to start').waitFor()
+    await first.goto(fresh.url)
+    await first.getByRole('button', { name: 'Open folder' }).click()
+    await first.getByLabel('Search this folder, or paste a path').fill(fresh.folder)
+    await first.keyboard.press('Enter')
+    await first.getByRole('button', { name: 'Open “My notes”' }).click()
+    // The first document is there at once, not an empty page.
+    await first.getByText('My own words').waitFor()
+    assert.equal(await first.getByText('Open a folder to start').count(), 0)
+    // Another window that was waiting follows.
+    await other.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await other.getByText('My own words').waitFor()
+    // It is what opens the next time 2ndraft starts.
+    assert.equal(JSON.parse(fs.readFileSync(path.join(fresh.data, 'config.json'), 'utf8')).workspace, fresh.folder)
+    // Nothing of ours was put among the user's files.
+    assert.deepEqual(fs.readdirSync(fresh.folder).sort(), ['Draft.md', 'Later.md'])
+    await first.reload()
+    await first.getByText('My own words').waitFor()
+  } finally {
+    await context.close()
+    await other.context().close()
+    await fresh.stop()
+  }
+})
+
 test('nothing broke on the way', () => assert.deepEqual(errors, []))

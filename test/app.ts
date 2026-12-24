@@ -33,8 +33,8 @@ export interface App {
   stop: () => Promise<void>
 }
 
-/** 2ndraft on a folder of its own (with a space in its name), with a stand-in for Codex as the only agent. */
-export async function startApp(files: Record<string, string>, agent = true, settings?: Settings): Promise<App> {
+/** 2ndraft on a folder of its own (with a space in its name; not opened yet without `open`), with a stand-in for Codex as the only agent. */
+export async function startApp(files: Record<string, string>, agent = true, settings?: Settings, open = true): Promise<App> {
   const tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), '2ndraft-test-')))
   const folder = path.join(tmp, 'My notes')
   const data = path.join(tmp, 'data')
@@ -61,7 +61,7 @@ export async function startApp(files: Record<string, string>, agent = true, sett
   const env: NodeJS.ProcessEnv = { ...process.env }
   for (const k of Object.keys(env)) if (/^path$/i.test(k) || /^SECOND_DRAFT_/.test(k)) delete env[k]
   const system = WIN ? [path.join(process.env.SystemRoot!, 'System32')] : ['/usr/bin', '/bin']
-  const child: ChildProcess = spawn(process.execPath, [path.join(ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs'), path.join(ROOT, 'server', 'index.ts'), folder], {
+  const child: ChildProcess = spawn(process.execPath, [path.join(ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs'), path.join(ROOT, 'server', 'index.ts'), ...(open ? [folder] : [])], {
     env: { ...env, PATH: [bin, ...system].join(path.delimiter), PORT: String(port), SECOND_DRAFT_DATA: data },
     stdio: ['ignore', 'pipe', 'pipe'],
   })

@@ -19,6 +19,7 @@ import { SettingsWindow, type SettingsAt } from './components/Settings'
 import { Sidebar, type WorkspaceState } from './components/Sidebar'
 import { FolderPicker } from './components/FolderPicker'
 import { api } from './api'
+import { Start } from './components/Start'
 import { FONTS, fitSize, fontOf } from './fonts'
 
 const session = new Session()
@@ -151,7 +152,6 @@ export default function App() {
     setToast(message)
     window.setTimeout(() => setToast((t) => (t === message ? null : t)), 3500)
   }, [])
-  const refresh = useCallback(async () => setWs(await api<WorkspaceState>('/api/state')), [])
   const useChat = useCallback(() => setChatOpen(true), [setChatOpen])
   const focusChat = useCallback(() => {
     setChatOpen(true)
@@ -159,14 +159,22 @@ export default function App() {
   }, [setChatOpen])
 
   const enter = useCallback((state: WorkspaceState) => {
+    const began = wsRef.current?.first
     setWs(state)
+    if (state.first) return
     // Before there were tabs, only the last document of each folder was remembered.
     let last: string | null = null
     try {
       last = JSON.parse(localStorage.getItem('2ndraft.lastDocs') || '{}')[state.workspace] ?? null
     } catch {}
-    session.restore(state.workspace, last ?? (state.docs === 1 ? state.start : null))
+    session.restore(state.workspace, last ?? (began || state.docs === 1 ? state.start : null))
   }, [])
+  const refresh = useCallback(async () => {
+    const state = await api<WorkspaceState>('/api/state')
+    // The first folder may have been opened in another window.
+    if (wsRef.current?.first) enter(state)
+    else setWs(state)
+  }, [enter])
 
   /** Open another folder, with the documents and chats that were open in it. */
   const switchFolder = useCallback(
@@ -263,6 +271,7 @@ export default function App() {
         e.preventDefault()
         return setPicking(true)
       }
+      if (wsRef.current?.first) return
       if (e.shiftKey || (isMac && e.altKey)) return
       let done = true
       if (mod(e) && !e.altKey) {
@@ -469,6 +478,13 @@ export default function App() {
   const shownChat = Math.min(chatWidth, room)
   const columns = [`${sidebarOpen ? sideWidth : 0}px`, !alone && 'minmax(0, 1fr)', showChat && (alone ? 'minmax(0, 1fr)' : `${shownChat}px`)].filter(Boolean).join(' ')
 
+  if (ws?.first)
+    return (
+      <>
+        <Start onOpen={() => setPicking(true)} />
+        {picking && <FolderPicker onClose={() => setPicking(false)} onPick={switchFolder} />}
+      </>
+    )
   return (
     <div className={`app ${alone ? 'alone' : ''} ${folding ? 'folding' : ''}`} style={{ gridTemplateColumns: columns } as CSSProperties}>
       {/* One bar over the workspace and the document. */}
