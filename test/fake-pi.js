@@ -33,6 +33,9 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   } else if (type === 'prompt') {
     const asked = message.split('<user_message>\n').pop().split('\n</user_message>')[0]
     if (busy && streamingBehavior !== 'steer') return reply({ success: false, error: 'Agent is already processing' })
+    // Its answer and what it says next arrive together.
+    process.stdout.cork()
+    setImmediate(() => process.stdout.uncork())
     reply({ data: { disposition: busy ? 'queued' : 'started' } })
     if (busy) {
       text(`Steered: ${asked}`)

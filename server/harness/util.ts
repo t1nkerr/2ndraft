@@ -1,6 +1,6 @@
 import crypto from 'node:crypto'
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
-import readline from 'node:readline'
+import type { Readable } from 'node:stream'
 import { start, stop } from '../platform'
 
 export const uid = () => crypto.randomUUID()
@@ -149,6 +149,28 @@ export function userText(raw: string): { text: string; selection?: string; doc?:
   return s ? { text: s, selection, doc } : null
 }
 
+/**
+ * Reads what an agent prints, a line at a time. What waits for one line is done before the next is read: lines that
+ * arrive together would otherwise overtake it, such as an answer to a message overtaking the message.
+ */
+export async function eachLine(from: Readable, onLine: (line: string) => void) {
+  from.setEncoding('utf8')
+  let rest = ''
+  try {
+    for await (const chunk of from) {
+      const lines = (rest + chunk).split('\n')
+      rest = lines.pop()!
+      for (const line of lines) {
+        onLine(line)
+        await new Promise((r) => setImmediate(r))
+      }
+    }
+  } catch {
+    // It was cut off, which its end tells about.
+  }
+  if (rest) onLine(rest)
+}
+
 /** Start a harness and read its output line by line, each line a JSON value. */
 export function spawnJsonLines(
   bin: string,
@@ -159,8 +181,7 @@ export function spawnJsonLines(
   const child = start(bin, args, opts.cwd)
   let stderr = ''
   child.stderr.on('data', (d) => (stderr = (stderr + d).slice(-4000)))
-  const rl = readline.createInterface({ input: child.stdout })
-  rl.on('line', (line) => {
+  const read = eachLine(child.stdout, (line) => {
     line = line.trim()
     if (!line.startsWith('{')) return
     try {
@@ -178,8 +199,7 @@ export function spawnJsonLines(
     child.on('error', (e) => resolve({ code: -1, stderr: String(e.message) }))
     child.on('close', (code) => {
       opts.signal?.removeEventListener('abort', kill)
-      rl.close()
-      resolve({ code, stderr })
+      void read.then(() => resolve({ code, stderr }))
     })
   })
   return { child, done }

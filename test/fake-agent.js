@@ -72,6 +72,9 @@ if (process.argv[2] === 'app-server') {
       answer(params.input.at(-1).text, args, tell, new Promise((r) => (steer = r))).then(() => end('completed'))
     } else if (method === 'turn/steer') {
       if (!busy || params.expectedTurnId !== `t${turn}`) return say({ id, error: { code: -32600, message: 'no active turn to steer' } })
+      // Its answer and what it says next arrive together.
+      process.stdout.cork()
+      setImmediate(() => process.stdout.uncork())
       reply({ turnId: `t${turn}` })
       steer(words(params.input.at(-1).text))
     } else if (method === 'turn/interrupt') {

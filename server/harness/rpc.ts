@@ -1,7 +1,6 @@
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
-import readline from 'node:readline'
 import { start, stop } from '../platform'
-import { lastLine } from './util'
+import { eachLine, lastLine } from './util'
 
 /** A program that is talked to in JSON-RPC, a message a line, over its stdin and stdout. */
 export class Connection {
@@ -27,8 +26,7 @@ export class Connection {
       this.onClose(why)
     }
     this.child.on('error', (e) => fail(e.message))
-    this.child.on('close', () => fail(lastLine(this.stderr) || 'The agent exited.'))
-    readline.createInterface({ input: this.child.stdout }).on('line', (line) => {
+    const read = eachLine(this.child.stdout, (line) => {
       let msg: any
       try {
         msg = JSON.parse(line)
@@ -51,6 +49,7 @@ export class Connection {
         else w.resolve(msg.result)
       }
     })
+    this.child.on('close', () => void read.then(() => fail(lastLine(this.stderr) || 'The agent exited.')))
   }
 
   private write(msg: unknown) {
