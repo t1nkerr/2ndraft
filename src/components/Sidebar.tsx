@@ -26,7 +26,7 @@ export interface WorkspaceState {
   setup: { instructions: string | null; skills: string[] }
   recents: { path: string; name: string; display: string }[]
   /** The agents 2ndraft can talk to, and whether each is installed here. */
-  agents: { id: AgentId; name: string; product: string; available: boolean; edits: 'tools' | 'files'; /** Whether it takes messages while it works. */ steers: boolean }[]
+  agents: { id: AgentId; name: string; product: string; available: boolean; edits: 'tools' | 'files' }[]
 }
 
 export const stem = (name: string) => name.replace(/\.(md|markdown|mdx)$/i, '')

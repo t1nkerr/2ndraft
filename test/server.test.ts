@@ -174,30 +174,48 @@ test('an agent is told what is open by its full path, and which comment to answe
 const said = (m: { chat: { messages: any[] } }) => m.chat.messages.map((x) => `${x.role}: ${x.text ?? x.parts.map((p: any) => p.text).join(' | ')}`)
 const steer = (chat: string, id: string, text: string) => ({ t: 'chat.steer' as const, chat, id, path: null, others: [], text })
 
-test('an agent takes a message while it works', async () => {
-  const other = await startApp({ 'a.md': 'a' }, 'agy')
-  try {
-    for (const [agent, own] of [['codex', app], ['agy', other]] as const) {
+for (const agent of ['codex', 'agy', 'kimi', 'pi'] as const)
+  test(`${agent} takes a message while it works`, async () => {
+    const own = agent === 'codex' ? app : await startApp({ 'a.md': 'a' }, agent)
+    try {
       const w = await connect(own)
       w.send({ t: 'chat.open', tab: 't1', fresh: true, agent })
       const { session } = await w.next('chat.state')
       w.send(chatSend(session.id, 'LISTEN'))
-      const { to } = await w.next('chat.moved', (m) => m.from === session.id)
-      await w.next('chat.msg', (m) => !!m.msg.parts?.length)
+      // An agent may get its id only once it has begun.
+      const to = agent === 'codex' ? (await w.next('chat.moved', (m) => m.from === session.id)).to : (await w.next('chat.msg', (m) => !!m.msg.parts?.length)).session
+      if (agent === 'codex') await w.next('chat.msg', (m) => !!m.msg.parts?.length)
       w.send(steer(to, 'm1', 'go left'))
       const done = await w.next('chat.state', (m) => !m.chat.running && m.chat.messages.length > 2)
+      for (const m of done.chat.messages) m.parts &&= m.parts.filter((p) => p.type === 'text')
       // What it said before stays above the message, and what it says after goes below.
-      assert.deepEqual(said(done), ['user: LISTEN', 'assistant: Listening.', 'user: go left', 'assistant: Steered: go left'], agent)
+      assert.deepEqual(said(done), ['user: LISTEN', 'assistant: Listening.', 'user: go left', 'assistant: Steered: go left'])
       assert.equal(done.chat.messages[2].id, 'm1')
       // Too late: it is given back, and nothing is shown.
       w.send(steer(to, 'm2', 'too late'))
       await w.next('chat.unsteered', (m) => m.id === 'm2')
       w.close()
+      // Stopped while it works, with a message still waiting where the agent takes it only between steps.
+      const v = await connect(own)
+      v.send({ t: 'chat.open', tab: 't2', fresh: true, agent })
+      const again = (await v.next('chat.state')).session
+      v.send(chatSend(again.id, agent === 'kimi' ? 'LISTEN LONG' : 'LISTEN'))
+      const { session: id } = await v.next('chat.msg', (m) => !!m.msg.parts?.some((p) => p.type === (agent === 'kimi' ? 'tool' : 'text')))
+      if (agent === 'kimi') {
+        v.send(steer(id, 'm3', 'never mind'))
+        // Long enough for the message to be waiting on the step.
+        await new Promise((r) => setTimeout(r, 300))
+      }
+      v.send({ t: 'chat.stop', chat: id })
+      if (agent === 'kimi') await v.next('chat.unsteered', (m) => m.id === 'm3')
+      const stopped = await v.next('chat.state', (m) => !m.chat.running && m.chat.messages.length > 2)
+      assert.equal(stopped.chat.messages.at(-1)!.text, 'Stopped.')
+      assert.ok(!stopped.chat.messages.some((m) => m.id === 'm3'))
+      v.close()
+    } finally {
+      if (own !== app) await own.stop()
     }
-  } finally {
-    await other.stop()
-  }
-})
+  })
 
 test('a Codex that only takes one message still answers it', async () => {
   const own = await startApp({ 'a.md': 'a', '.old-codex': '' })

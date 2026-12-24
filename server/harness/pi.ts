@@ -1,3 +1,4 @@
+import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import fsp from 'node:fs/promises'
@@ -5,11 +6,11 @@ import type { ChatMessage } from '../../shared/types'
 import type { Harness, HarnessSession, Out, Turn } from './types'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { cleanEnv, commandFor, findBin } from '../platform'
+import { cleanEnv, commandFor, findBin, stop } from '../platform'
 import { cleanTitle, clip, lastLine, spawnJsonLines, toolLabel, uid, userText } from './util'
 
 /**
- * Pi, driven through `pi -p --mode json`: one process per turn. Pi has no
+ * Pi, driven through `pi --mode rpc`: one process per turn, which takes more messages while it works. Pi has no
  * per-run way to be handed extra tools, so it changes the document by editing
  * the file, and the editor shows what changed as tracked changes.
  */
@@ -93,7 +94,7 @@ export const pi: Harness = {
       const m = r.type === 'message' ? r.message : null
       if (!m) continue
       if (m.role === 'user') {
-        const shown = userText(textOf(m))
+        const shown = userText(textOf(m)) ?? (blocks(m).some((b) => b.type === 'image') ? { text: 'Image' } : null)
         if (shown) {
           out.push({ id: uid(), role: 'user', text: shown.text, selection: shown.selection, doc: shown.doc, kind: 'chat' })
           cur = null
@@ -114,41 +115,109 @@ export const pi: Harness = {
     return out
   },
 
-  async run(turn: Turn, out: Out) {
-    const args = ['-p', '--mode', 'json', '--append-system-prompt', turn.instructions]
+  run(turn: Turn, out: Out) {
+    const args = ['--mode', 'rpc', '--append-system-prompt', turn.instructions]
     if (turn.sid) args.push('--session', turn.sid)
     if (turn.model) args.push('--model', turn.model)
     if (turn.effort) args.push('--thinking', turn.effort)
     if (turn.title && !turn.sid) args.push('--name', turn.title)
-    args.push(...turn.images.map((i) => '@' + i.path))
-    let failed = false
-    // The prompt goes in on stdin: Windows takes only so much on a command line.
-    const { done } = spawnJsonLines(pi.bin!, args, { cwd: turn.cwd, signal: turn.signal, stdin: turn.prompt }, (ev) => {
-      switch (ev.type) {
-        case 'session':
-          if (ev.id) out.session(String(ev.id))
-          break
-        case 'message_update': {
-          const e = ev.assistantMessageEvent
-          if (e?.type === 'text_start') out.text('', true)
-          else if (e?.type === 'text_delta') out.text(String(e.delta || ''))
-          break
-        }
-        case 'tool_execution_start':
-          out.tool(String(ev.toolCallId), String(ev.toolName), ev.args)
-          break
-        case 'tool_execution_end':
-          out.toolDone(String(ev.toolCallId), !ev.isError, clip(blocks(ev.result).map((b) => b.text || '').join(' '), 400))
-          break
-        case 'message_end':
-          if (ev.message?.role === 'assistant' && ev.message.stopReason === 'error' && !out.stopped) {
-            failed = true
-            out.fail(`Pi could not answer: ${clip(String(ev.message.errorMessage || 'unknown error'), 400)}`)
-          }
-          break
+    return new Promise<void>((resolve) => {
+      let failed = false
+      /** Messages Pi has not answered for yet, by id. */
+      const asked = new Map<string, (taken: boolean) => void>()
+      /** Runs it began, and runs it is through with: a message it is given as it finishes begins another. */
+      let begun = 0
+      let settled = 0
+      let ended = false
+      let error = ''
+      const fail = (why: string) => {
+        if (!failed && !out.stopped) out.fail(why)
+        failed = true
       }
+      const end = () => {
+        ended = true
+        turn.steerable(null)
+        child.stdin.end()
+        // An extension of the user's may keep it open.
+        setTimeout(() => stop(child, 1000), 3000).unref()
+      }
+      const tell = (o: unknown) => child.stdin.write(JSON.stringify(o) + '\n')
+      const say = (message: string, images: Turn['images']) =>
+        new Promise<boolean>((taken) => {
+          const id = uid()
+          asked.set(id, taken)
+          tell({
+            id,
+            type: 'prompt',
+            message,
+            // Given to it after the step it is at; when it is not at work, this begins a run like any other.
+            streamingBehavior: 'steer',
+            ...(images.length ? { images: images.map((i) => ({ type: 'image', mimeType: i.type, data: fs.readFileSync(i.path, 'base64') })) } : {}),
+          })
+        })
+      const { child, done } = spawnJsonLines(pi.bin!, args, { cwd: turn.cwd, stdin: null }, (ev) => {
+        switch (ev.type) {
+          case 'response': {
+            if (ev.command === 'get_state' && ev.data?.sessionId) out.session(String(ev.data.sessionId))
+            const taken = asked.get(ev.id)
+            if (!taken) break
+            asked.delete(ev.id)
+            // Before 0.99 it did not say, and only the first is sure to begin one.
+            if (ev.success && (ev.data?.disposition === 'started' || (!ev.data?.disposition && !begun))) begun++
+            if (!ev.success) error = String(ev.error || 'unknown error')
+            taken(!!ev.success)
+            break
+          }
+          // An extension asks the user something, which there is no window for here.
+          case 'extension_ui_request':
+            if (['select', 'confirm', 'input', 'editor'].includes(ev.method)) tell({ type: 'extension_ui_response', id: ev.id, cancelled: true })
+            break
+          case 'message_update': {
+            const e = ev.assistantMessageEvent
+            if (e?.type === 'text_start') out.text('', true)
+            else if (e?.type === 'text_delta') out.text(String(e.delta || ''))
+            break
+          }
+          case 'tool_execution_start':
+            out.tool(String(ev.toolCallId), String(ev.toolName), ev.args)
+            break
+          case 'tool_execution_end':
+            out.toolDone(String(ev.toolCallId), !ev.isError, clip(blocks(ev.result).map((b) => b.text || '').join(' '), 400))
+            break
+          case 'message_end':
+            if (ev.message?.role === 'assistant' && ev.message.stopReason === 'error') error = String(ev.message.errorMessage || 'unknown error')
+            else if (ev.message?.role === 'assistant') error = ''
+            break
+          case 'agent_settled':
+            settled++
+            break
+          default:
+            return
+        }
+        if (!ended && !asked.size && settled >= begun) {
+          // Pi tries again on its own after some errors: only the last word counts.
+          if (error) fail(`Pi could not answer: ${clip(error, 400)}`)
+          end()
+        }
+      })
+      // Asked to stop, it also stops what it started.
+      const abort = () => {
+        tell({ type: 'clear_queue' })
+        tell({ type: 'abort' })
+        setTimeout(() => stop(child, 1000), 2500).unref()
+      }
+      tell({ type: 'get_state' })
+      void say(turn.prompt, turn.images)
+      turn.steerable(say)
+      turn.signal.addEventListener('abort', abort, { once: true })
+      if (turn.signal.aborted) abort()
+      void done.then(({ code, stderr }) => {
+        turn.signal.removeEventListener('abort', abort)
+        turn.steerable(null)
+        for (const taken of asked.values()) taken(false)
+        if (!ended) fail(`Pi stopped unexpectedly${lastLine(stderr) ? ': ' + lastLine(stderr) : code ? ` (${code}).` : '.'}`)
+        resolve()
+      })
     })
-    const { code, stderr } = await done
-    if (code !== 0 && !failed && !out.stopped) out.fail(`Pi stopped unexpectedly${lastLine(stderr) ? ': ' + lastLine(stderr) : '.'}`)
   },
 }

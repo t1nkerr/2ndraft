@@ -904,8 +904,14 @@ test('starts with a folder to open, and then shows what is in it', async () => {
     await other.goto(fresh.url)
     await other.getByText('Open a folder to start').waitFor()
     await first.goto(fresh.url)
+    // The list of folders comes only after a path was pasted, which must stay.
+    let list!: () => void
+    const pasted = new Promise<void>((r) => (list = r))
+    await first.route('**/api/dirs', (r) => pasted.then(() => r.continue()))
     await first.getByRole('button', { name: 'Open folder' }).click()
     await first.getByLabel('Search this folder, or paste a path').fill(fresh.folder)
+    list()
+    await first.getByRole('button', { name: 'Home' }).first().waitFor()
     await first.keyboard.press('Enter')
     await first.getByRole('button', { name: 'Open “My notes”' }).click()
     // The first document is there at once, not an empty page.

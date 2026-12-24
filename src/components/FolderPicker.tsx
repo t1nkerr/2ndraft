@@ -40,6 +40,9 @@ function placeIcon(name: string) {
   return <Folder size={15} />
 }
 
+/** The folder a search is most likely after, so that Return opens it. */
+const best = (dirs: Facts[], q: string) => dirs.find((d) => d.name.toLowerCase().startsWith(q)) ?? dirs.find((d) => d.name.toLowerCase().includes(q))
+
 interface Props {
   /** Opens the folder. Rejects with a message when it cannot. */
   onPick: (path: string) => Promise<void>
@@ -60,16 +63,21 @@ export function FolderPicker({ onPick, onClose }: Props) {
 
   const go = useCallback((path?: string, select?: string | null) => {
     const id = ++request.current
+    const before = inputRef.current?.value ?? ''
     return api<Listing>(`/api/dirs${path ? `?path=${encodeURIComponent(path)}` : ''}`)
       .then((r) => {
         if (id !== request.current) return
         setList(r)
-        // Arriving from the folder that is open: show where it is.
-        setSelected(select !== undefined ? select : r.dirs.some((d) => d.path === r.current) ? r.current : null)
-        setQuery('')
         setError('')
         setNaming(null)
         inputRef.current?.focus()
+        // What was typed while this was on its way stays.
+        const typed = inputRef.current?.value ?? ''
+        const q = typed.trim().toLowerCase()
+        if (typed !== before && q) return setSelected((!PATH_RE.test(q) && best(r.dirs, q)?.path) || null)
+        // Arriving from the folder that is open: show where it is.
+        setSelected(select !== undefined ? select : r.dirs.some((d) => d.path === r.current) ? r.current : null)
+        setQuery('')
       })
       .catch((e) => id === request.current && setError(e.message))
   }, [])
@@ -157,9 +165,7 @@ export function FolderPicker({ onPick, onClose }: Props) {
     setQuery(value)
     const q = value.trim().toLowerCase()
     if (!list || PATH_RE.test(q)) return
-    // Typing narrows the list and picks the best match, so Return opens it.
-    const first = q ? list.dirs.find((d) => d.name.toLowerCase().startsWith(q)) ?? list.dirs.find((d) => d.name.toLowerCase().includes(q)) : null
-    setSelected(first ? first.path : null)
+    setSelected((q && best(list.dirs, q)?.path) || null)
   }
 
   const createFolder = async (name: string) => {

@@ -87,7 +87,6 @@ export const codex: Harness = {
   bin: findBin('codex', process.env.SECOND_DRAFT_CODEX_PATH),
   edits: 'tools',
   ownsInstructions: false,
-  steers: true,
 
   /** The list Codex keeps for its own model menu, and the choices in its settings. */
   async models() {

@@ -64,8 +64,6 @@ export interface Harness {
   edits: 'tools' | 'files'
   /** Whether `instructions` travel outside the prompt. */
   ownsInstructions: boolean
-  /** Whether it takes messages while it works. */
-  steers?: boolean
   list(cwd: string): Promise<HarnessSession[]>
   /** The conversation so far, for a session that was used outside the app. Null when it cannot be read. */
   history(sid: string, cwd: string): Promise<ChatMessage[] | null>

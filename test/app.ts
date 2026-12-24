@@ -34,7 +34,7 @@ export interface App {
 }
 
 /** 2ndraft on a folder of its own (with a space in its name; not opened yet without `open`), with a stand-in for Codex as the only agent. */
-export async function startApp(files: Record<string, string>, agent: boolean | 'agy' = true, settings?: Settings, open = true): Promise<App> {
+export async function startApp(files: Record<string, string>, agent: boolean | 'agy' | 'kimi' | 'pi' = true, settings?: Settings, open = true): Promise<App> {
   const tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), '2ndraft-test-')))
   const folder = path.join(tmp, 'My notes')
   const data = path.join(tmp, 'data')
@@ -51,7 +51,7 @@ export async function startApp(files: Record<string, string>, agent: boolean | '
   fs.mkdirSync(bin)
   // Node on its own: the folder it is in may hold real agents too.
   if (!WIN) fs.symlinkSync(process.execPath, path.join(bin, 'node'))
-  if (agent === 'agy') install(bin, 'agy', path.join(ROOT, 'test', 'fake-acp.js'))
+  if (typeof agent === 'string') install(bin, agent, path.join(ROOT, 'test', agent === 'pi' ? 'fake-pi.js' : 'fake-acp.js'))
   else if (agent) install(bin, 'codex', path.join(ROOT, 'test', 'fake-agent.js'))
   const port = await new Promise<number>((resolve) => {
     const s = net.createServer().listen(0, '127.0.0.1', () => {

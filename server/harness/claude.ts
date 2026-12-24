@@ -57,7 +57,6 @@ export const claude: Harness = {
   edits: 'tools',
   ownsInstructions: true,
   canFork: true,
-  steers: true,
 
   /** What Claude Code's own model menu offers, older versions included. Asking starts it but sends no message. */
   async models() {

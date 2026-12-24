@@ -190,7 +190,7 @@ export class ChatManager {
 
   /** The agents that can be talked to on this computer. */
   agents() {
-    return AGENTS.map((a) => ({ ...a, available: !!harnesses[a.id].bin, edits: harnesses[a.id].edits, steers: !!harnesses[a.id].steers }))
+    return AGENTS.map((a) => ({ ...a, available: !!harnesses[a.id].bin, edits: harnesses[a.id].edits }))
   }
 
   private offers = new Map<AgentId, { at: number; offer: Promise<AgentModels> }>()

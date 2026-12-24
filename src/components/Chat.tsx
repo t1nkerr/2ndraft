@@ -525,11 +525,10 @@ function Chat({ session, chat, ws, onError, onFind, onSettings, onHistory, model
   }
 
   /** Whether it takes messages while it works. */
-  const steers = running && !!agents.find((a) => a.id === agentId)?.steers
   const send = (value: string, now = false) => {
     const t = value.trim()
     if (!t && !images.length && !files.length) return
-    session.ask({ text: t, images: images.length ? images : undefined, files: files.length ? files : undefined, path: doc?.path ?? null, kind: 'chat', selection: doc && (selected || sel.block) ? { text: selected, block: sel.block } : undefined }, chat.key, now && steers)
+    session.ask({ text: t, images: images.length ? images : undefined, files: files.length ? files : undefined, path: doc?.path ?? null, kind: 'chat', selection: doc && (selected || sel.block) ? { text: selected, block: sel.block } : undefined }, chat.key, now && running)
     session.patchChat(chat.key, { text: '', images: [], files: [] })
     setMention(null)
     setPrompting(null)
@@ -642,7 +641,7 @@ function Chat({ session, chat, ws, onError, onFind, onSettings, onHistory, model
           <div className="queued" key={i}>
             {a.sending ? <LoaderCircle size={12} className="spin" /> : <Clock size={12} />}
             <span title={a.text}>{a.text || a.files?.map(sentName).join(', ') || (a.images!.length > 1 ? `${a.images!.length} images` : 'Image')}</span>
-            {!a.sending && steers && (
+            {!a.sending && running && (
               <button className="send-now" title={`Without waiting for ${agent} to finish (${keys('⌘↩')})`} onClick={() => session.steer(chat.key, a)}>
                 Send now
               </button>

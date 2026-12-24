@@ -36,7 +36,13 @@ const option = (session: any, category: string) => (session?.configOptions ?? []
 
 const contentText = (c: any): string => (c?.type === 'text' ? String(c.text || '') : '')
 
-export function acpHarness(id: AgentId, command: string, args: string[], override?: string, steers = false): Harness {
+/**
+ * How an agent takes a message while it works, which the protocol leaves open. For some, another prompt takes over
+ * from the one at work. Others refuse it, so they are stopped between two steps, and go on with the message.
+ */
+type Steers = 'takes over' | 'between steps'
+
+export function acpHarness(id: AgentId, command: string, args: string[], override: string | undefined, steers: Steers): Harness {
   const name = agentName(id)
   const bin = findBin(command, override)
   const connect = (cwd: string) => new Agent(bin!, args, cwd).init()
@@ -73,7 +79,6 @@ export function acpHarness(id: AgentId, command: string, args: string[], overrid
     bin,
     edits: 'tools',
     ownsInstructions: false,
-    steers,
 
     /** A new session says what it can be set to. Opened outside the user's folders, and left unused. */
     async models() {
@@ -200,6 +205,9 @@ export function acpHarness(id: AgentId, command: string, args: string[], overrid
 
         // What it says after another message is an answer of its own.
         let fresh = false
+        /** The tools at work, and the messages that wait for them to finish. */
+        const busy = new Set<string>()
+        const held: { text: string; images: Turn['images']; taken: (yes: boolean) => void }[] = []
         conn.onUpdate = (u) => {
           switch (u.sessionUpdate) {
             case 'agent_message_chunk':
@@ -210,7 +218,11 @@ export function acpHarness(id: AgentId, command: string, args: string[], overrid
             case 'tool_call_update': {
               const tid = String(u.toolCallId)
               if (u.sessionUpdate === 'tool_call' || u.title || u.rawInput || u.args) out.tool(tid, String(u.kind || 'tool'), u.rawInput ?? u.args, u.title || u.rawInput || u.args ? label(u) : undefined)
-              if (u.status === 'completed' || u.status === 'failed') out.toolDone(tid, u.status === 'completed')
+              if (u.status === 'completed' || u.status === 'failed') {
+                out.toolDone(tid, u.status === 'completed')
+                // The step is done: with a message waiting, this is where to stop. What it did stays in the session.
+                if (busy.delete(tid) && !busy.size && held.length) conn.notify('session/cancel', { sessionId: sid })
+              } else busy.add(tid)
               break
             }
           }
@@ -235,18 +247,30 @@ export function acpHarness(id: AgentId, command: string, args: string[], overrid
           asked.catch(() => {})
           return asked
         }
-        // Another prompt takes over from the one at work: that one ends at once, and the work goes on under the new one.
         let latest = say(turn.prompt, turn.images)
-        if (steers)
-          turn.steerable(async (text, images) => {
-            if (images.length && !conn.caps.promptCapabilities?.image) return false
-            fresh = true
-            latest = say(text, images)
-            return true
-          })
+        turn.steerable(async (text, images) => {
+          if (images.length && !conn.caps.promptCapabilities?.image) return false
+          if (steers === 'between steps') return new Promise((taken) => held.push({ text, images, taken }))
+          fresh = true
+          latest = say(text, images)
+          return true
+        })
         let res: any
-        for (let mine; mine !== latest; ) res = await (mine = latest)
-        turn.steerable(null)
+        try {
+          for (let mine; mine !== latest; ) {
+            res = await (mine = latest)
+            if (!held.length || turn.signal.aborted) continue
+            const all = held.splice(0)
+            for (const h of all) h.taken(true)
+            // Whatever was still at work was stopped.
+            busy.clear()
+            fresh = true
+            latest = say(all.map((h) => h.text).join('\n\n'), all.flatMap((h) => h.images))
+          }
+        } finally {
+          turn.steerable(null)
+          for (const h of held) h.taken(false)
+        }
         if (res?.stopReason === 'refusal') out.fail(`${name} declined to answer.`)
         else if (res?.stopReason === 'max_tokens' || res?.stopReason === 'max_turn_requests') out.fail(`${name} stopped before it was finished (${String(res.stopReason).replace(/_/g, ' ')}).`)
       } finally {
