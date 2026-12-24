@@ -9,14 +9,12 @@ export type PromptList = 'asks' | 'docAsks'
 const USUAL: Record<PromptList, QuickAsk[]> = {
   asks: [
     { id: 'unslop', name: 'Unslop', more: 'Unslop this.' },
-    { id: 'shorten', name: 'Shorten', more: 'Make this tighter without losing the point.' },
-    { id: 'grammar', name: 'Fix grammar', more: 'Fix grammar, spelling and punctuation only. Change nothing else.' },
-    { id: 'critique', name: 'Critique', more: 'What is weak about this passage? Tell me in the chat, do not edit.' },
+    { id: 'shorten', name: 'Shorten', more: "Make this tighter without losing the main point. Don't make it shorter by increasing information density." },
+    { id: 'facts', name: 'Fact check' },
   ],
   docAsks: [
+    { id: 'review', name: 'Review', more: 'Made some rough changes and comments. Do another pass.' },
     { id: 'feedback', name: 'Give feedback', more: 'Give me honest feedback on this draft.' },
-    { id: 'tighten', name: 'Tighten', more: 'Tighten this up without changing my voice.' },
-    { id: 'opening', name: 'Stronger opening', more: 'Suggest a stronger opening.' },
   ],
 }
 
